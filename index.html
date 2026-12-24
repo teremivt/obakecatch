@@ -1,0 +1,1719 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="data:," />
+    <title>おばけキャッチ</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet" />
+    <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+    <style>
+      :root{
+        --bg:#171233; --surface:#251d4f; --surface2:#2f2560; --text:#f5efe0; --dim:#b3a9d9;
+        --border:#453a7d; --accent:#f5c044; --on-accent:#2a1e05; --danger:#ff7a85;
+        --card-bg:#f5efe0; --card-dim:#6b6390;
+      }
+      *{ box-sizing:border-box; }
+      html,body{ margin:0; padding:0; }
+      body{
+        font-family:"M PLUS Rounded 1c", system-ui, sans-serif;
+        background:var(--bg); color:var(--text);
+        min-height:100dvh;
+        padding-bottom:max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+      }
+      button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height:2.25rem; }
+      button{ font-family:inherit; cursor:pointer; }
+      .hidden{ display:none !important; }
+      #wrap{ display:flex; flex-direction:column; min-height:100dvh; max-width:72rem; margin:0 auto; }
+
+      /* ===== ヘッダー（スコアボード） ===== */
+      header{ padding:calc(env(safe-area-inset-top, 0px) + .25rem) .75rem 0; }
+      .chips{ display:flex; flex-wrap:wrap; align-items:center; gap:.375rem; padding:.25rem 0; }
+      .chip{
+        display:inline-flex; align-items:center; gap:.375rem; border-radius:999px;
+        padding:.375rem .75rem; font-size:.875rem; font-weight:700; background:var(--surface); color:var(--text);
+      }
+      .chip.me{ outline:2px solid var(--accent); outline-offset:-2px; }
+      .chip.winner{ background:var(--accent); color:var(--on-accent); animation:winner-pulse .9s ease-in-out infinite; }
+      .chip.locked{ opacity:.45; }
+      .chip .host-tag{ font-size:10px; opacity:.7; }
+      .chip .streak{ background:var(--danger); color:#fff; border-radius:999px; padding:.125rem .375rem; font-size:.75rem; }
+      .chip .score{ background:rgba(0,0,0,.25); border-radius:999px; padding:.125rem .375rem; font-size:.75rem; display:inline-block; }
+      .chip .score.hot{ background:var(--accent); color:var(--on-accent); font-weight:800; }
+      .chip .score.pop{ animation:score-pop .35s ease-out; }
+      .chip .kick{ border:none; border-radius:999px; padding:.125rem .375rem; font-size:.75rem; line-height:1; background:rgba(0,0,0,.25); color:var(--text); min-height:1.5rem; }
+      .chip .kick.armed{ background:var(--danger); color:#fff; font-weight:800; }
+      .meta{ margin-left:auto; font-size:.875rem; font-weight:700; color:var(--dim); }
+      .hbtn{ border:none; border-radius:999px; padding:.375rem .75rem; font-size:.875rem; font-weight:700; background:var(--surface); color:var(--text); }
+      .hbtn.leave{ color:var(--dim); text-decoration:underline; }
+      .hbtn.leave.armed{ background:var(--danger); color:#fff; text-decoration:none; }
+      .netpill{ display:inline-flex; align-items:center; gap:.375rem; }
+      .dot{ width:.55rem; height:.55rem; border-radius:50%; background:#ffb400; flex:none; }
+      .dot.on{ background:#22b573; } .dot.wait{ background:#ffb400; } .dot.off{ background:#ff5252; }
+      .notice-line{ margin:0 0 .25rem; border-radius:1rem; background:var(--surface); padding:.375rem .75rem; text-align:center; font-size:.875rem; font-weight:700; }
+      .notice-line.err{ color:var(--danger); background:transparent; }
+      #progress{ margin:0 0 .25rem; height:.375rem; border-radius:999px; background:var(--surface); overflow:hidden; }
+      #progress-fill{ height:100%; border-radius:999px; background:var(--accent); transition:width .5s; width:0; }
+
+      main{ flex:1; display:flex; flex-direction:column; padding:0 1rem 1rem; }
+      .center-msg{ flex:1; display:flex; align-items:center; justify-content:center; font-size:1.125rem; font-weight:700; }
+
+      /* ===== ロビー ===== */
+      .lobby{ width:100%; max-width:28rem; margin:0 auto; flex:1; display:flex; flex-direction:column; gap:1.25rem; padding:1rem 0; }
+      @media (min-width:64rem){
+        .lobby{ max-width:64rem; justify-content:center; }
+        .lobby-grid{ display:grid; grid-template-columns:1fr 1fr; gap:1.25rem; align-items:start; }
+      }
+      .lobby-col{ display:flex; flex-direction:column; gap:1.25rem; }
+      .lobby-art{ display:flex; align-items:flex-end; justify-content:center; gap:.25rem; }
+      .lobby-art .one{ width:20%; max-width:5rem; text-align:center; }
+      .lobby-art img{ height:5rem; width:100%; object-fit:contain; }
+      @media (min-width:40rem){ .lobby-art img{ height:6rem; } }
+      .lobby-art p{ margin:.25rem 0 0; font-size:.75rem; font-weight:700; color:var(--dim); }
+      .intro{ text-align:center; font-size:1rem; line-height:1.7; margin:0; }
+      .count-line{ text-align:center; font-size:.875rem; font-weight:700; color:var(--dim); margin:0; }
+      .panel{ background:var(--surface); border-radius:1.5rem; padding:1rem; }
+      .panel h2{ font-size:1rem; margin:0 0 .5rem; }
+      .panel ol{ margin:.5rem 0 0; padding-left:1.25rem; font-size:.875rem; line-height:1.7; }
+      .panel ol li{ margin:.375rem 0; }
+      .panel .sub{ margin:.75rem 0 0; font-size:.875rem; color:var(--dim); }
+
+      form.join{ width:100%; background:var(--surface); border-radius:1.5rem; padding:1rem; }
+      form.join label{ font-size:.875rem; font-weight:700; color:var(--dim); }
+      .join-row{ margin-top:.5rem; display:flex; gap:.5rem; }
+      .join-row input{
+        min-width:0; flex:1; border:none; border-radius:1rem; background:var(--bg); color:var(--text);
+        padding:.75rem 1rem; font-size:1.125rem; font-weight:700; outline:none; font-family:inherit;
+      }
+      .join-row input::placeholder{ color:var(--dim); }
+      .join-row input.err-field{ outline:3px solid var(--danger); }
+      .join-row button{ flex:none; border:none; border-radius:1rem; background:var(--accent); color:var(--on-accent); padding:.75rem 1.25rem; font-size:1.125rem; font-weight:800; }
+      .join-row button:disabled{ opacity:.5; }
+      .form-err{ margin:.5rem 0 0; font-size:.875rem; font-weight:700; color:var(--danger); }
+      .stack{ display:flex; flex-direction:column; gap:.75rem; }
+      .deck-row{ display:flex; align-items:center; justify-content:center; gap:.5rem; flex-wrap:wrap; }
+      .deck-row .lbl{ font-size:.875rem; font-weight:700; color:var(--dim); }
+      .pill-btn{ border:none; border-radius:999px; padding:.5rem 1rem; font-size:.875rem; font-weight:700; background:var(--surface); color:var(--text); }
+      .panel .pill-btn{ background:var(--bg); }
+      .pill-btn.sel{ background:var(--accent); color:var(--on-accent); }
+      .big-btn{ border:none; border-radius:1.5rem; background:var(--accent); color:var(--on-accent); padding:1rem 1.5rem; font-size:1.25rem; font-weight:800; width:100%; }
+      .big-btn:disabled{ opacity:.5; }
+      .big-btn.armed{ background:var(--danger); color:#fff; }
+      .mid-btn{ border:none; border-radius:1.5rem; background:var(--surface); color:var(--text); padding:.75rem 1.5rem; font-size:1rem; font-weight:700; width:100%; }
+      .mid-btn.armed{ background:var(--danger); color:#fff; }
+      .wait-box{ background:var(--surface); border-radius:1.5rem; padding:1rem; text-align:center; font-weight:700; }
+      .wait-box .sub{ display:block; margin-top:.25rem; font-size:.875rem; color:var(--dim); }
+      .note-c{ text-align:center; font-size:.875rem; color:var(--dim); margin:0; }
+      .link-btn{ align-self:center; border:none; background:transparent; color:var(--dim); font-size:.875rem; font-weight:700; text-decoration:underline; padding:.5rem 1rem; }
+      form.rename{ display:flex; flex-direction:column; gap:.5rem; background:var(--surface); border-radius:1.5rem; padding:.75rem; }
+      form.rename label{ font-size:.875rem; font-weight:700; color:var(--dim); }
+      form.rename .row{ display:flex; gap:.5rem; }
+      form.rename input{ min-width:0; flex:1; border:none; border-radius:1rem; background:var(--bg); color:var(--text); padding:.625rem 1rem; font-weight:700; outline:none; font-family:inherit; font-size:1rem; }
+      form.rename input::placeholder{ color:var(--dim); }
+      form.rename .go{ flex:none; border:none; border-radius:1rem; background:var(--accent); color:var(--on-accent); padding:.625rem 1rem; font-weight:800; }
+      form.rename .cancel{ flex:none; border:none; border-radius:1rem; background:var(--bg); color:var(--text); padding:.625rem 1rem; font-weight:700; }
+
+      /* ===== ゲーム画面 ===== */
+      .game{ width:100%; max-width:28rem; margin:0 auto; flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1rem; padding:.5rem 0; }
+      @media (min-width:64rem){ .game{ max-width:72rem; gap:1.5rem; } }
+      .pieces-zone{ width:100%; display:flex; flex-direction:column; align-items:center; gap:.25rem; }
+      .pieces{ display:grid; grid-template-columns:repeat(5,1fr); gap:.5rem; width:100%; max-width:48rem; }
+      .piece{
+        position:relative; display:flex; flex-direction:column; align-items:center; border:none;
+        border-radius:1.5rem; background:var(--surface); color:var(--text);
+        padding:.5rem .25rem; touch-action:manipulation; user-select:none; -webkit-touch-callout:none;
+      }
+      .piece:active{ background:var(--surface2); }
+      .piece img{ height:7.5rem; width:100%; object-fit:contain; pointer-events:none; }
+      @media (min-width:64rem){ .piece img{ height:13rem; } }
+      .piece .pname{ margin-top:.125rem; font-size:.875rem; font-weight:700; }
+      .piece .key{ display:none; font-size:10px; font-weight:700; color:var(--dim); }
+      @media (min-width:64rem){ .piece .key{ display:block; } }
+      .piece:disabled{ opacity:.6; }
+      .piece.answer{ background:var(--accent); color:var(--on-accent); animation:winner-pulse .9s ease-in-out infinite; opacity:1; }
+      .piece.answer .key{ color:var(--on-accent); }
+      .piece.picked{ filter:brightness(1.3); outline:4px solid rgba(255,255,255,.8); }
+      .piece .x{
+        position:absolute; right:.375rem; top:.375rem; z-index:2; border-radius:999px; background:var(--danger);
+        color:#fff; padding:.125rem .375rem; font-size:.75rem; font-weight:800; line-height:1;
+      }
+      .end-game-btn{ border:none; background:transparent; border-radius:999px; padding:.25rem .75rem; font-size:.75rem; font-weight:700; color:var(--dim); text-decoration:underline; min-height:2rem; }
+      .end-game-btn.armed{ background:var(--danger); color:#fff; text-decoration:none; }
+
+      .card-col{ display:flex; flex-direction:column; align-items:center; gap:1rem; width:100%; min-width:0; }
+      .card{
+        position:relative; width:100%; max-width:16rem; border-radius:28px; background:var(--card-bg); padding:1rem;
+      }
+      @media (min-width:64rem){ .card{ max-width:20rem; padding:1.25rem; } }
+      .card.pop{ animation:pop-in .28s ease-out; }
+      .card .cells{ display:flex; align-items:center; justify-content:space-around; gap:.75rem; }
+      .card .cell{ flex:1; min-width:0; height:3.5rem; display:flex; align-items:center; justify-content:center; border-radius:1rem; }
+      @media (min-width:40rem){ .card .cell{ height:4rem; } }
+      .card .cell.ring{ outline:4px solid var(--accent); outline-offset:-4px; }
+      .card .cell img{ max-height:100%; max-width:100%; object-fit:contain; }
+      .card .cap{ margin:.5rem 0 0; text-align:center; font-size:.75rem; font-weight:700; color:var(--card-dim); }
+      .timebar-wrap{ width:100%; max-width:16rem; }
+      @media (min-width:64rem){ .timebar-wrap{ max-width:20rem; } }
+      .timebar{ height:.375rem; border-radius:999px; background:var(--surface); overflow:hidden; }
+      .timebar-fill{ height:100%; border-radius:999px; background:var(--dim); width:100%; }
+      .timebar-fill.low{ background:var(--danger); }
+      .time-txt{ margin:.25rem 0 0; text-align:center; font-size:.75rem; font-weight:700; color:var(--danger); }
+      .last-card{ margin:0; font-size:1rem; font-weight:700; color:var(--danger); }
+      .status{ min-height:3.5rem; display:flex; align-items:center; justify-content:center; text-align:center; }
+      .status p{ margin:0; font-size:1.125rem; font-weight:700; }
+      .status p.big{ font-size:1.25rem; }
+      .status .sub{ display:block; margin-top:.25rem; font-size:.875rem; color:var(--dim); font-weight:700; }
+      .status .ans{ margin-top:.25rem; display:flex; align-items:center; justify-content:center; gap:.5rem; font-size:1rem; color:var(--dim); }
+      .status .ans img{ height:2.5rem; width:2.5rem; object-fit:contain; }
+      .status .reason{ display:block; font-size:.875rem; color:var(--dim); }
+      .status .wrong-line{ display:block; font-size:.875rem; font-weight:700; color:var(--danger); }
+      .status .sec{ margin-left:.5rem; font-size:1rem; color:var(--accent); }
+      .status .best-badge{ margin-left:.5rem; border-radius:999px; background:var(--danger); color:#fff; padding:.125rem .5rem; font-size:.875rem; font-weight:700; vertical-align:middle; }
+      .rules-toggle{ border:none; background:transparent; color:var(--dim); font-size:.75rem; font-weight:700; text-decoration:underline; padding:.25rem .75rem; min-height:2rem; }
+      .rules-panel{ width:100%; max-width:24rem; background:var(--surface); border-radius:1rem; padding:.75rem; text-align:left; font-size:.875rem; line-height:1.7; }
+      .rules-panel ol{ margin:0; padding-left:1.25rem; }
+      .shake{ animation:shake-x .35s ease-in-out; }
+
+      /* ===== 結果画面 ===== */
+      .fin{ width:100%; max-width:28rem; margin:0 auto; flex:1; display:flex; flex-direction:column; gap:1.25rem; padding:1rem 0; }
+      @media (min-width:64rem){ .fin{ max-width:36rem; justify-content:center; } }
+      .fin h2{ text-align:center; font-size:1.5rem; margin:0; }
+      .my-result{ border-radius:1.5rem; padding:.75rem 1rem; text-align:center; font-size:1.125rem; font-weight:700; background:var(--surface); }
+      .my-result.won{ background:var(--accent); color:var(--on-accent); animation:winner-pulse .9s ease-in-out infinite; }
+      .my-result .small{ font-size:.875rem; opacity:.8; }
+      .my-result .career{ display:block; margin-top:.25rem; font-size:1rem; font-weight:800; }
+      .standings{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:.5rem; }
+      .standings li{ display:flex; flex-wrap:wrap; align-items:center; column-gap:.75rem; row-gap:.25rem; border-radius:1.5rem; padding:.75rem 1rem; background:var(--surface); }
+      .standings li.first{ background:var(--accent); color:var(--on-accent); animation:winner-pulse .9s ease-in-out infinite; }
+      .standings li.me{ outline:2px solid var(--accent); outline-offset:-2px; }
+      .standings .rank{ width:2rem; text-align:center; font-size:1.25rem; font-weight:800; }
+      .standings .nm{ min-width:0; flex:1; font-size:1.125rem; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .standings .nm .you{ margin-left:.375rem; font-size:.75rem; opacity:.7; }
+      .standings .stat{ font-size:.875rem; font-weight:700; opacity:.8; }
+      .standings .fast-tag{ margin-right:.25rem; border-radius:999px; background:rgba(0,0,0,.25); padding:.125rem .375rem; font-size:.75rem; }
+      .standings .sc{ font-size:1.125rem; font-weight:800; }
+      .winner-line{ text-align:center; font-size:1.25rem; font-weight:800; margin:0; }
+      .rounds-box{ background:var(--surface); border-radius:1.5rem; padding:1rem; }
+      .rounds-box h3{ font-size:.875rem; font-weight:700; color:var(--dim); margin:0; }
+      .rounds{ margin-top:.5rem; display:flex; flex-wrap:wrap; gap:.375rem; }
+      .rounds span{ border-radius:999px; background:rgba(0,0,0,.25); padding:.25rem .5rem; font-size:.75rem; font-weight:700; }
+      .rounds span.me{ background:var(--accent); color:var(--on-accent); }
+      .rematch-line{ text-align:center; font-size:.875rem; font-weight:700; color:var(--accent); margin:0; }
+
+      footer.arena-foot{
+        padding:.5rem .5rem .75rem; text-align:center; font-size:.875rem; color:var(--dim); white-space:nowrap;
+      }
+      footer.arena-foot a{ color:var(--accent); font-weight:700; }
+
+      @keyframes pop-in{ 0%{ transform:scale(.7) rotate(-3deg); opacity:0; } 60%{ transform:scale(1.06) rotate(1deg); opacity:1; } 100%{ transform:scale(1) rotate(0); opacity:1; } }
+      @keyframes shake-x{ 0%,100%{ transform:translateX(0); } 20%{ transform:translateX(-7px); } 40%{ transform:translateX(6px); } 60%{ transform:translateX(-4px); } 80%{ transform:translateX(3px); } }
+      @keyframes winner-pulse{ 0%,100%{ box-shadow:0 0 0 0 rgba(245,192,68,0); } 50%{ box-shadow:0 0 24px 4px rgba(245,192,68,.5); } }
+      @keyframes score-pop{ 0%{ transform:scale(1); } 40%{ transform:scale(1.4); } 100%{ transform:scale(1); } }
+      @media (prefers-reduced-motion: reduce){
+        .card.pop, .shake, .chip.winner, .piece.answer, .standings li.first, .my-result.won, .chip .score.pop{ animation:none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="wrap">
+      <header>
+        <div class="chips" id="chips">
+          <span class="chip netpill"><span class="dot wait" id="net-dot"></span><span id="net-txt">接続中…</span></span>
+          <span style="font-size:.875rem;color:var(--dim)" id="no-players">まだだれもいないよ</span>
+        </div>
+        <div id="notices"></div>
+        <div id="progress" class="hidden"><div id="progress-fill"></div></div>
+      </header>
+
+      <main>
+        <section id="view-loading"><p class="center-msg">よみこみ中…</p></section>
+
+        <!-- ロビー -->
+        <section id="view-lobby" class="lobby hidden">
+          <div class="lobby-grid">
+            <div class="lobby-col">
+              <div class="lobby-art" id="lobby-art" aria-hidden="true"></div>
+              <p class="intro">めくれたカードを見て、ただしいコマを<br />だれより早くタップするゲーム！</p>
+              <p class="count-line" id="lobby-count"></p>
+              <p class="count-line" id="lobby-records"></p>
+              <div class="join-slot"></div>
+              <div id="lobby-controls" class="stack"></div>
+            </div>
+            <section class="panel">
+              <h2>こたえの見つけ方</h2>
+              <ol>
+                <li>カードの絵のうち、<strong>絵と色が合っている</strong>コマがあれば、それがこたえ。</li>
+                <li>どっちも色が合っていなかったら、<strong>絵にも色にも出てこない</strong>コマがこたえ。</li>
+                <li>まちがえると、そのカードはもう取れない。さらに取った人へ自分のカードを1枚わたすよ。まちがえたコマには✕がついて、みんなに見える。</li>
+              </ol>
+              <p class="sub">コマは全部で5つ： しろいおばけ、みどりのボトル、あかいいす、あおいほん、グレーのねずみ。</p>
+            </section>
+          </div>
+        </section>
+
+        <!-- ゲーム -->
+        <section id="view-game" class="game hidden">
+          <div class="pieces-zone">
+            <div class="pieces" id="pieces-row"></div>
+            <div id="end-game-slot"></div>
+          </div>
+          <div class="card-col">
+            <div class="card pop" id="card-box">
+              <div class="cells">
+                <div class="cell" id="cell-a"><img id="card-img-a" alt="" /></div>
+                <div class="cell" id="cell-b"><img id="card-img-b" alt="" /></div>
+              </div>
+              <p class="cap" id="card-cap"></p>
+            </div>
+            <div class="timebar-wrap" id="timebar-wrap">
+              <div class="timebar"><div class="timebar-fill" id="time-fill"></div></div>
+              <p class="time-txt hidden" id="time-txt"></p>
+            </div>
+            <p class="last-card hidden" id="last-card">さいごのカード！</p>
+            <div class="status" id="status-line" aria-live="polite"></div>
+            <div class="stack" style="align-items:center;gap:.5rem">
+              <button type="button" class="rules-toggle" id="btn-rules" aria-expanded="false">こたえの見つけ方（ルール）</button>
+              <div class="rules-panel hidden" id="rules-panel">
+                <ol>
+                  <li>カードの絵のうち、<strong>絵と色が合っている</strong>コマがあれば、それがこたえ。</li>
+                  <li>どっちも色が合っていなかったら、<strong>絵にも色にも出てこない</strong>コマがこたえ。</li>
+                  <li>まちがえると、そのカードはもう取れない。さらに取った人へ自分のカードを1枚わたすよ。</li>
+                </ol>
+              </div>
+              <div class="join-slot" style="width:100%;max-width:20rem"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 結果 -->
+        <section id="view-finished" class="fin hidden">
+          <h2>けっか発表</h2>
+          <div id="fin-myresult"></div>
+          <ol class="standings" id="fin-standings"></ol>
+          <p class="winner-line" id="fin-winner"></p>
+          <div style="display:flex;justify-content:center">
+            <button type="button" class="pill-btn" id="btn-copy" style="background:var(--surface)">結果をコピー</button>
+          </div>
+          <div id="fin-rematch" class="stack" style="align-items:center;gap:.5rem"></div>
+          <section class="rounds-box hidden" id="fin-rounds-box">
+            <h3>カードごとの記録</h3>
+            <div class="rounds" id="fin-rounds"></div>
+          </section>
+          <p class="count-line" id="fin-flowed"></p>
+          <p class="count-line" id="fin-duration"></p>
+          <p class="count-line" id="fin-records"></p>
+          <div id="fin-cpu-slot"></div>
+          <div id="fin-controls" class="stack"></div>
+          <div class="join-slot"></div>
+        </section>
+      </main>
+
+      <footer class="arena-foot">テレみゲームアリーナ｜<a href="https://teremivt.github.io/" target="_blank" rel="noopener">https://teremivt.github.io/</a></footer>
+    </div>
+
+    <!-- さんかフォーム（表示中の画面の .join-slot へ移動して使う） -->
+    <form class="join hidden" id="join-form" novalidate>
+      <label for="in-name">なまえ</label>
+      <div class="join-row">
+        <input id="in-name" type="text" maxlength="20" placeholder="例：てれみ" autocomplete="off" />
+        <button type="submit" id="btn-join">さんか</button>
+      </div>
+      <p class="form-err hidden" id="join-err" role="alert"></p>
+      <p class="form-err hidden" id="join-notice" role="alert"></p>
+    </form>
+
+    <script>
+      "use strict";
+      /* ================= 基本データ ================= */
+      var OBJS = ["ghost", "bottle", "chair", "book", "mouse"];
+      var PIECES = {
+        ghost:  { name: "おばけ", colorName: "しろ" },
+        bottle: { name: "ボトル", colorName: "みどり" },
+        chair:  { name: "いす",   colorName: "あか" },
+        book:   { name: "ほん",   colorName: "あお" },
+        mouse:  { name: "ねずみ", colorName: "グレー" }
+      };
+      function pieceOf(id){ return PIECES[id] || PIECES.ghost; }
+      function artSrc(obj, color){ return "assets/pieces/" + obj + "-" + color + ".png"; }
+      var ALLOWED_TOTALS = [20, 40, 60];
+      var MAX_PLAYERS = 8;
+      var CARD_TIMEOUT_MS = 60000;
+      var STALE_MS = 240000;        /* この時間 見えていないプレイヤーは いないものとする */
+      var RESET_IDLE_MS = 120000;   /* だれも接続していない状態がこの時間 続いたら自動リセット */
+      var PRESENCE_ALIVE_MS = 20000;
+      var CPU_LEVELS = {
+        easy:   { label: "よわい", min: 2800, spread: 2800, wrong: 0.40 },
+        normal: { label: "ふつう", min: 1400, spread: 2600, wrong: 0.25 },
+        hard:   { label: "つよい", min: 650,  spread: 1100, wrong: 0.10 }
+      };
+      var VER = 1;
+      var BASE = "teremi-obakecatch/v1/main";
+
+      function rid(){ return Math.random().toString(36).slice(2, 10) + Date.now().toString(36); }
+      function $(id){ return document.getElementById(id); }
+      function esc(s){
+        return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+      }
+      /* 表示名ガード：名前は入力欄で打たれたものだけを使い、表示は必ずここを通す */
+      function dispName(n){
+        var s = String(n == null ? "" : n).slice(0, 20);
+        return s.trim() ? s : "ななし";
+      }
+      function squashName(s){ return String(s || "").replace(/[\s　]/g, ""); }
+      function shuffled(a){
+        var arr = a.slice();
+        for (var i = arr.length - 1; i > 0; i--){
+          var j = Math.floor(Math.random() * (i + 1));
+          var t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+        }
+        return arr;
+      }
+      /* カード生成：答えが必ず1つだけになる組み合わせ（既存版と同じルール） */
+      function generateCard(){
+        for (;;){
+          var objs = shuffled(OBJS), cols = shuffled(OBJS);
+          var aObj = objs[0], bObj = objs[1], aColor = cols[0], bColor = cols[1];
+          var mA = aObj === aColor, mB = bObj === bColor;
+          if (mA !== mB) return { aObj: aObj, aColor: aColor, bObj: bObj, bColor: bColor, answer: mA ? aObj : bObj };
+          if (!mA && !mB){
+            var rest = OBJS.filter(function(o){ return o !== aObj && o !== bObj && o !== aColor && o !== bColor; });
+            if (rest.length === 1) return { aObj: aObj, aColor: aColor, bObj: bObj, bColor: bColor, answer: rest[0] };
+          }
+        }
+      }
+      function randomRevealMs(){ return 1000 + Math.floor(Math.random() * 7001); } /* 次のカードまで 1〜8秒ランダム（表示なし） */
+      function answerReason(card){
+        if (card.aObj === card.aColor) return pieceOf(card.aObj).colorName + "の" + pieceOf(card.aObj).name + "は 色がぴったり合ってるから";
+        if (card.bObj === card.bColor) return pieceOf(card.bObj).colorName + "の" + pieceOf(card.bObj).name + "は 色がぴったり合ってるから";
+        return "絵にも色にも出てこないのは " + pieceOf(card.answer).colorName + "の" + pieceOf(card.answer).name + " だけだから";
+      }
+
+      /* ================= 自分の状態 ================= */
+      var me = { id: "", name: "" };
+      try {
+        me.id = localStorage.getItem("obake2-id") || "";
+        if (!me.id){ me.id = "p-" + rid(); localStorage.setItem("obake2-id", me.id); }
+      } catch (e) { me.id = "p-" + rid(); }
+      var joined = false;         /* 部屋に入っているか */
+      var joinTs = Date.now();
+      var bots = [];              /* この端末が出しているCPU [{id,name}] */
+      var cpuLevel = "normal";
+      try {
+        var lv = localStorage.getItem("obake2-cpu-level");
+        if (lv === "easy" || lv === "hard") cpuLevel = lv;
+      } catch (e) {}
+      var soundOn = true, vibOn = true;
+      try {
+        soundOn = localStorage.getItem("obake2-sound") !== "off";
+        vibOn = localStorage.getItem("obake2-vib") !== "off";
+      } catch (e) {}
+      var records = { games: 0, wins: 0, bestMs: null, lastKey: "" };
+      try {
+        var raw = localStorage.getItem("obake2-records");
+        if (raw){
+          var rp = JSON.parse(raw);
+          records.games = typeof rp.games === "number" ? rp.games : 0;
+          records.wins = typeof rp.wins === "number" ? rp.wins : 0;
+          records.bestMs = typeof rp.bestMs === "number" ? rp.bestMs : null;
+          records.lastKey = typeof rp.lastKey === "string" ? rp.lastKey : "";
+        }
+      } catch (e) {}
+      var careerBestKey = "";
+
+      /* ================= 共有状態 ================= */
+      var G = null;               /* 共有ゲーム状態（ドライバが書き、MQTTで全員に届く） */
+      var GStamp = 0;
+      var presence = {};          /* playerId -> {name, ts, joinTs, bot} */
+      var stateReceived = false, seedTimer = null;
+      var prevSnap = null;        /* 通知・効果音用の前回スナップショット */
+      var pendingPick = null;     /* 自分がタップして判定待ちのコマ {card, obj} */
+      var myWrong = null;         /* このカードで自分が外したコマ {card, obj} */
+      var notice = "", joinErr = "";
+      var kickArm = null, leaveArm = false, lobbyArm = false, lobbyArm2 = false, startArm = false;
+      var armTimers = {};
+      var cardSeenAt = {};        /* cardNumber -> この端末で最初に見た時刻（時計ずれ対策の予備） */
+      var cpuTimer = null, cpuCardKey = "";
+      var nowMs = Date.now();
+
+      function emptyPlayer(id, name, bot, owner){
+        return { id: id, name: name, score: 0, bestMs: null, grabs: 0, hits: 0, rt: 0, maxStreak: 0, joinTs: Date.now(), bot: !!bot, owner: owner || "" };
+      }
+      function freshState(hostPlayer){
+        return {
+          ver: VER, phase: "lobby", card: null, cardNumber: 0, totalCards: 40, nextDeckSize: 40,
+          dealtAt: null, revealUntil: null, roundWinnerId: null, reactionMs: null, roundBestBeaten: false,
+          lockedOut: [], wrongPicks: {}, rounds: [], hostId: hostPlayer ? hostPlayer.id : null,
+          message: null, flowedCount: 0, timeoutCount: 0, streakPlayerId: null, streakCount: 0,
+          startedAt: null, finishedAt: null, rematchVotes: [],
+          players: hostPlayer ? [hostPlayer] : [], lastSeen: {}
+        };
+      }
+      function mePlayer(){ return G ? (G.players.find(function(p){ return p.id === me.id; }) || null) : null; }
+      function botPlayer(){ return G ? (G.players.find(function(p){ return p.bot; }) || null) : null; }
+      function myBot(){ return G ? (G.players.find(function(p){ return p.bot && p.owner === me.id; }) || null) : null; }
+      function isHost(){ return !!G && G.hostId === me.id; }
+
+      /* ================= サニタイズ ================= */
+      function isObj(v){ return OBJS.indexOf(v) >= 0; }
+      function num(v, d){ return (typeof v === "number" && isFinite(v)) ? v : d; }
+      function sanitizeCard(c){
+        if (!c || !isObj(c.aObj) || !isObj(c.aColor) || !isObj(c.bObj) || !isObj(c.bColor) || !isObj(c.answer)) return null;
+        return { aObj: c.aObj, aColor: c.aColor, bObj: c.bObj, bColor: c.bColor, answer: c.answer };
+      }
+      function sanitizePlayer(p){
+        if (!p || typeof p.id !== "string" || !p.id) return null;
+        return {
+          id: p.id.slice(0, 40), name: dispName(p.name),
+          score: Math.max(0, Math.floor(num(p.score, 0))),
+          bestMs: (typeof p.bestMs === "number" && p.bestMs > 0) ? p.bestMs : null,
+          grabs: Math.max(0, Math.floor(num(p.grabs, 0))), hits: Math.max(0, Math.floor(num(p.hits, 0))),
+          rt: Math.max(0, num(p.rt, 0)), maxStreak: Math.max(0, Math.floor(num(p.maxStreak, 0))),
+          joinTs: num(p.joinTs, Date.now()), bot: !!p.bot, owner: String(p.owner || "").slice(0, 40)
+        };
+      }
+      function sanitizeState(d){
+        if (!d || typeof d !== "object") return null;
+        var phases = ["lobby", "card", "reveal", "finished"];
+        var players = [];
+        if (Array.isArray(d.players)) d.players.slice(0, MAX_PLAYERS).forEach(function(p){ var s = sanitizePlayer(p); if (s) players.push(s); });
+        var locked = Array.isArray(d.lockedOut) ? d.lockedOut.filter(function(x){ return typeof x === "string"; }).slice(0, MAX_PLAYERS) : [];
+        var wp = {};
+        if (d.wrongPicks && typeof d.wrongPicks === "object") Object.keys(d.wrongPicks).slice(0, MAX_PLAYERS).forEach(function(k){ if (isObj(d.wrongPicks[k])) wp[String(k).slice(0, 40)] = d.wrongPicks[k]; });
+        var rounds = [];
+        if (Array.isArray(d.rounds)) d.rounds.slice(0, 100).forEach(function(r){
+          if (r && typeof r.n === "number") rounds.push({ n: r.n, winnerId: typeof r.winnerId === "string" ? r.winnerId : null, winnerName: typeof r.winnerName === "string" ? r.winnerName.slice(0, 20) : null, ms: (typeof r.ms === "number") ? r.ms : null });
+        });
+        var seen = {};
+        if (d.lastSeen && typeof d.lastSeen === "object") Object.keys(d.lastSeen).slice(0, 16).forEach(function(k){ if (typeof d.lastSeen[k] === "number") seen[String(k).slice(0, 40)] = d.lastSeen[k]; });
+        var total = ALLOWED_TOTALS.indexOf(d.totalCards) >= 0 ? d.totalCards : 40;
+        var next = ALLOWED_TOTALS.indexOf(d.nextDeckSize) >= 0 ? d.nextDeckSize : total;
+        return {
+          ver: VER, phase: phases.indexOf(d.phase) >= 0 ? d.phase : "lobby",
+          card: sanitizeCard(d.card), cardNumber: Math.max(0, Math.floor(num(d.cardNumber, 0))),
+          totalCards: total, nextDeckSize: next,
+          dealtAt: (typeof d.dealtAt === "number") ? d.dealtAt : null,
+          revealUntil: (typeof d.revealUntil === "number") ? d.revealUntil : null,
+          roundWinnerId: typeof d.roundWinnerId === "string" ? d.roundWinnerId : null,
+          reactionMs: (typeof d.reactionMs === "number") ? d.reactionMs : null,
+          roundBestBeaten: !!d.roundBestBeaten,
+          lockedOut: locked, wrongPicks: wp, rounds: rounds,
+          hostId: typeof d.hostId === "string" ? d.hostId : null,
+          message: typeof d.message === "string" ? d.message.slice(0, 120) : null,
+          flowedCount: Math.max(0, Math.floor(num(d.flowedCount, 0))), timeoutCount: Math.max(0, Math.floor(num(d.timeoutCount, 0))),
+          streakPlayerId: typeof d.streakPlayerId === "string" ? d.streakPlayerId : null,
+          streakCount: Math.max(0, Math.floor(num(d.streakCount, 0))),
+          startedAt: (typeof d.startedAt === "number") ? d.startedAt : null,
+          finishedAt: (typeof d.finishedAt === "number") ? d.finishedAt : null,
+          rematchVotes: Array.isArray(d.rematchVotes) ? d.rematchVotes.filter(function(x){ return typeof x === "string"; }).slice(0, MAX_PLAYERS) : [],
+          players: players, lastSeen: seen
+        };
+      }
+
+      /* ================= MQTT ================= */
+      var client = null, connected = false;
+      function setNet(txt, cls){
+        var d = $("net-dot"), t = $("net-txt");
+        if (d) d.className = "dot " + cls;
+        if (t) t.textContent = txt;
+      }
+      function pub(topic, obj, retain){
+        if (!client || !connected) return;
+        try { client.publish(topic, obj === null ? "" : JSON.stringify(obj), { qos: 1, retain: !!retain }); } catch (e) {}
+      }
+      function publishState(){
+        if (!G) return;
+        GStamp = Math.max(Date.now(), GStamp + 1);
+        pub(BASE + "/state", { state: G, stamp: GStamp, stampBy: me.id, ver: VER }, true);
+      }
+      function publishDeleted(){
+        GStamp = Math.max(Date.now(), GStamp + 1);
+        pub(BASE + "/state", { deleted: true, stamp: GStamp, stampBy: me.id, ver: VER }, true);
+      }
+      function publishPresence(){
+        if (!joined || !me.name) return;
+        presence[me.id] = { name: me.name, ts: Date.now(), joinTs: joinTs, bot: false };
+        pub(BASE + "/player/" + me.id, presence[me.id], true);
+        bots.forEach(function(b){
+          presence[b.id] = { name: b.name, ts: Date.now(), joinTs: b.joinTs, bot: true };
+          pub(BASE + "/player/" + b.id, presence[b.id], true);
+        });
+      }
+      function clearPresence(id){ pub(BASE + "/player/" + id, null, true); delete presence[id]; }
+      function scheduleSeed(){
+        clearTimeout(seedTimer);
+        seedTimer = setTimeout(function(){
+          if (!stateReceived && !joined){
+            /* 誰も状態を持っていない部屋：空のロビーを種として置く */
+            G = freshState(null);
+            publishState();
+          }
+        }, 1500);
+      }
+      function connectMQTT(){
+        if (typeof mqtt === "undefined"){ setNet("接続ライブラリを読み込めなかった", "off"); return; }
+        var opts = { clientId: "obake2-" + me.id + "-" + rid(), clean: true, reconnectPeriod: 3000, connectTimeout: 8000 };
+        try { client = mqtt.connect("wss://broker.emqx.io:8084/mqtt", opts); } catch (e) { fallbackMQTT(); return; }
+        var fell = false;
+        client.on("connect", function(){
+          connected = true; setNet("みんなとつながってるよ", "on");
+          client.subscribe(BASE + "/state", { qos: 1 });
+          client.subscribe(BASE + "/player/+", { qos: 1 });
+          client.subscribe(BASE + "/act", { qos: 1 });
+          client.subscribe(BASE + "/err/" + me.id, { qos: 1 });
+          if (joined) publishPresence();
+          scheduleSeed();
+          render();
+        });
+        client.on("error", function(){ if (!connected && !fell){ fell = true; fallbackMQTT(); } });
+        client.on("close", function(){ if (connected){ connected = false; setNet("再接続中…", "wait"); } });
+        client.on("message", onMessage);
+      }
+      function fallbackMQTT(){
+        if (typeof mqtt === "undefined"){ setNet("接続ライブラリを読み込めなかった", "off"); return; }
+        try { if (client) client.end(true); } catch (e) {}
+        var opts = { clientId: "obake2-" + me.id + "-" + rid(), clean: true, reconnectPeriod: 3000, connectTimeout: 8000 };
+        client = mqtt.connect("wss://test.mosquitto.org:8081/mqtt", opts);
+        client.on("connect", function(){
+          connected = true; setNet("みんなとつながってるよ（予備回線）", "on");
+          client.subscribe(BASE + "/state", { qos: 1 });
+          client.subscribe(BASE + "/player/+", { qos: 1 });
+          client.subscribe(BASE + "/act", { qos: 1 });
+          client.subscribe(BASE + "/err/" + me.id, { qos: 1 });
+          if (joined) publishPresence();
+          scheduleSeed();
+          render();
+        });
+        client.on("close", function(){ if (connected){ connected = false; setNet("再接続中…", "wait"); } });
+        client.on("message", onMessage);
+      }
+      function sendError(playerId, msg){
+        if (playerId === me.id){ showNotice(msg); return; }
+        pub(BASE + "/err/" + playerId, { msg: msg }, false);
+      }
+      function onMessage(topic, payload){
+        var txt = payload.toString();
+        var data = null;
+        if (txt){ try { data = JSON.parse(txt); } catch (e) { return; } }
+        if (topic === BASE + "/state"){
+          if (!data) return;
+          var stamp = (typeof data.stamp === "number") ? data.stamp : 0;
+          if (stamp > Date.now() + 60000) stamp = Date.now();
+          if (stamp && stamp < GStamp) return;               /* 巻き戻り防止 */
+          if (data.deleted){
+            GStamp = Math.max(GStamp, stamp);
+            var wasJoined = joined;
+            G = null; stateReceived = true;
+            if (wasJoined) exitToEntry("部屋がリセットされたよ");
+            render();
+            return;
+          }
+          var clean = sanitizeState(data.state);
+          if (!clean) return;
+          GStamp = Math.max(GStamp, stamp);
+          stateReceived = true;
+          acceptState(clean);
+          return;
+        }
+        if (topic.indexOf(BASE + "/player/") === 0){
+          var pid = topic.slice((BASE + "/player/").length);
+          if (!data){ delete presence[pid]; return; }
+          if (typeof data.ts !== "number") return;
+          var old = presence[pid];
+          if (old && data.ts < old.ts) return;
+          presence[pid] = { name: dispName(data.name), ts: data.ts, joinTs: typeof data.joinTs === "number" ? data.joinTs : data.ts, bot: !!data.bot };
+          return;
+        }
+        if (topic === BASE + "/act"){
+          if (!data || typeof data.kind !== "string") return;
+          if (data.to && data.to !== me.id) return;
+          if (!amDriver() && !(data.kind === "enter" && !G)) return;
+          var err = applyAction(data);
+          if (err) sendError(data.playerId, err);
+          else if (G) publishState();
+          afterLocalChange();
+          return;
+        }
+        if (topic === BASE + "/err/" + me.id){
+          if (data && typeof data.msg === "string") showNotice(data.msg);
+          return;
+        }
+      }
+
+      /* ================= ドライバ判定 ================= */
+      function presenceAlive(id){
+        var pr = presence[id];
+        return !!pr && (Date.now() - pr.ts) < PRESENCE_ALIVE_MS;
+      }
+      function seenOf(id){
+        var a = presence[id] ? presence[id].ts : 0;
+        var b = (G && G.lastSeen && G.lastSeen[id]) || 0;
+        return Math.max(a, b);
+      }
+      function driverId(){
+        if (!G || G.players.length === 0) return null;
+        if (presenceAlive(G.hostId)) return G.hostId;
+        for (var i = 0; i < G.players.length; i++){
+          var p = G.players[i];
+          if (!p.bot && presenceAlive(p.id)) return p.id;
+        }
+        return null;
+      }
+      function amDriver(){ return !!G && driverId() === me.id; }
+
+      /* ================= ゲーム進行（ドライバ側でのみ実行） ================= */
+      function resetStats(){
+        return { flowedCount: 0, timeoutCount: 0, streakPlayerId: null, streakCount: 0, startedAt: null, finishedAt: null, rematchVotes: [], rounds: [] };
+      }
+      function dealCardPatch(n, prevCard){
+        var card = generateCard(), guard = 0;
+        while (prevCard && guard++ < 20 &&
+               card.aObj === prevCard.aObj && card.aColor === prevCard.aColor &&
+               card.bObj === prevCard.bObj && card.bColor === prevCard.bColor){
+          card = generateCard();
+        }
+        G.phase = "card"; G.card = card; G.cardNumber = n; G.dealtAt = Date.now();
+        G.revealUntil = null; G.roundWinnerId = null; G.reactionMs = null; G.roundBestBeaten = false;
+        G.lockedOut = []; G.wrongPicks = {}; G.message = null;
+      }
+      function flowCard(message, timedOut){
+        G.phase = "reveal"; G.roundWinnerId = null; G.reactionMs = null; G.roundBestBeaten = false;
+        G.revealUntil = Date.now() + randomRevealMs();
+        G.message = message;
+        G.flowedCount += 1; if (timedOut) G.timeoutCount += 1;
+        G.streakPlayerId = null; G.streakCount = 0;
+        G.rounds.push({ n: G.cardNumber, winnerId: null, winnerName: null, ms: null });
+      }
+      function advance(){
+        if (!G) return;
+        if (G.phase === "reveal" && G.revealUntil && Date.now() >= G.revealUntil){
+          if (G.cardNumber >= G.totalCards){
+            G.phase = "finished"; G.card = null; G.wrongPicks = {}; G.revealUntil = null; G.finishedAt = Date.now();
+          } else {
+            dealCardPatch(G.cardNumber + 1, G.card);
+          }
+          publishState(); afterLocalChange();
+        } else if (G.phase === "card" && G.dealtAt && Date.now() - G.dealtAt >= CARD_TIMEOUT_MS){
+          flowCard("じかん切れ… このカードは ながれた", true);
+          publishState(); afterLocalChange();
+        }
+      }
+      function resetRoomToLobby(){
+        if (!G) return;
+        G.players.forEach(function(p){ p.score = 0; p.bestMs = null; p.grabs = 0; p.hits = 0; p.rt = 0; p.maxStreak = 0; });
+        var keep = { totalCards: G.totalCards, nextDeckSize: G.nextDeckSize, hostId: G.hostId, players: G.players, lastSeen: G.lastSeen };
+        var fresh = freshState(null);
+        for (var k in fresh) G[k] = fresh[k];
+        G.totalCards = keep.totalCards; G.nextDeckSize = keep.nextDeckSize;
+        G.hostId = keep.hostId; G.players = keep.players; G.lastSeen = keep.lastSeen;
+      }
+      function passHostIfGone(){
+        if (!G || G.players.length === 0) return;
+        var host = G.players.find(function(p){ return p.id === G.hostId; });
+        if (host && !host.bot) return;
+        var first = G.players.find(function(p){ return !p.bot; });
+        G.hostId = first ? first.id : null;
+      }
+      function afterPlayerRemoved(){
+        if (!G) return;
+        if (G.players.length === 0){
+          var fresh = freshState(null);
+          for (var k in fresh) G[k] = fresh[k];
+          return;
+        }
+        passHostIfGone();
+        if (G.phase === "card"){
+          var humans = G.players;
+          if (humans.length > 0 && humans.every(function(p){ return G.lockedOut.indexOf(p.id) >= 0; })){
+            flowCard("ぜんいん はずれ… このカードは ながれた", false);
+          }
+        }
+      }
+
+      /* アクション適用：エラー文字列か null を返す（既存版サーバーのルールを移植） */
+      function applyAction(act){
+        var pid = String(act.playerId || "").slice(0, 40);
+        if (!pid) return "プレイヤーが分かりません";
+        if (act.kind === "enter"){
+          var name = dispName(act.name);
+          if (!name || name === "ななし") return "なまえを入れてね";
+          if (!G) G = freshState(null);
+          var ex = G.players.find(function(p){ return p.id === pid; });
+          if (ex){
+            if (G.players.some(function(p){ return p.id !== pid && squashName(p.name) === squashName(name); })) return "その名前はもう使われているよ 別の名前にしてね";
+            ex.name = name;
+            return null;
+          }
+          if (G.players.some(function(p){ return squashName(p.name) === squashName(name); })) return "その名前はもう使われているよ 別の名前にしてね";
+          if (G.players.length >= MAX_PLAYERS) return "この部屋は満員です（8人まで）";
+          var isBot = !!act.bot;
+          var np = emptyPlayer(pid, name, isBot, isBot ? String(act.owner || "").slice(0, 40) : "");
+          np.joinTs = typeof act.joinTs === "number" ? act.joinTs : Date.now();
+          G.players.push(np);
+          G.players.sort(function(a, b){ return a.joinTs - b.joinTs; });
+          if (!G.hostId && !isBot) G.hostId = pid;
+          passHostIfGone();
+          return null;
+        }
+        if (!G) return "部屋がまだできていません";
+        var pl = G.players.find(function(p){ return p.id === pid; });
+
+        if (act.kind === "leave"){
+          if (!pl) return null;
+          G.players = G.players.filter(function(p){ return p.id !== pid; });
+          /* 自分のCPUも一緒に帰す */
+          G.players = G.players.filter(function(p){ return !(p.bot && p.owner === pid); });
+          afterPlayerRemoved();
+          return null;
+        }
+        if (act.kind === "rename"){
+          if (!pl || pl.bot) return "参加していません";
+          if (G.phase === "card" || G.phase === "reveal") return "ゲーム中は名前をかえられないよ";
+          var nn = dispName(act.name);
+          if (G.players.some(function(p){ return p.id !== pid && squashName(p.name) === squashName(nn); })) return "その名前はもう使われているよ 別の名前にしてね";
+          pl.name = nn;
+          return null;
+        }
+        if (act.kind === "setDeck"){
+          if (!pl || G.hostId !== pid) return "枚数をかえられるのはホストだけです";
+          if (G.phase !== "lobby" && G.phase !== "finished") return "ゲーム中は枚数をかえられないよ";
+          if (ALLOWED_TOTALS.indexOf(act.totalCards) < 0) return "枚数は 20・40・60 から選んでね";
+          G.nextDeckSize = act.totalCards;
+          return null;
+        }
+        if (act.kind === "start"){
+          if (!pl || G.hostId !== pid) return "スタートできるのはホストだけです";
+          if (G.phase !== "lobby" && G.phase !== "finished") return "ゲーム中はスタートできないよ";
+          var chosen = ALLOWED_TOTALS.indexOf(act.totalCards) >= 0 ? act.totalCards : (ALLOWED_TOTALS.indexOf(G.totalCards) >= 0 ? G.totalCards : 40);
+          G.players.forEach(function(p){ p.score = 0; p.bestMs = null; p.grabs = 0; p.hits = 0; p.rt = 0; p.maxStreak = 0; });
+          var rs = resetStats();
+          for (var k in rs) G[k] = rs[k];
+          G.totalCards = chosen; G.nextDeckSize = chosen; G.startedAt = Date.now();
+          dealCardPatch(1, null);
+          return null;
+        }
+        if (act.kind === "toLobby"){
+          if (!pl || G.hostId !== pid) return "ロビーにもどせるのはホストだけです";
+          resetRoomToLobby();
+          return null;
+        }
+        if (act.kind === "kick"){
+          if (!pl || G.hostId !== pid) return "追い出せるのはホストだけです";
+          var tgt = String(act.targetId || "").slice(0, 40);
+          if (!tgt || tgt === pid) return null;
+          if (!G.players.some(function(p){ return p.id === tgt; })) return null;
+          G.players = G.players.filter(function(p){ return p.id !== tgt; });
+          afterPlayerRemoved();
+          return null;
+        }
+        if (act.kind === "rematch"){
+          if (!pl) return null;
+          if (G.phase !== "finished") return null;
+          var i = G.rematchVotes.indexOf(pid);
+          if (i >= 0) G.rematchVotes.splice(i, 1); else G.rematchVotes.push(pid);
+          return null;
+        }
+        if (act.kind === "grab"){
+          if (!pl) return null;
+          if (G.phase !== "card" || !G.card) return null;
+          if (G.lockedOut.indexOf(pid) >= 0) return null;
+          var obj = String(act.objectId || "");
+          if (!isObj(obj)) return null;
+          var now = Date.now();
+          if (G.dealtAt && now - G.dealtAt >= CARD_TIMEOUT_MS){
+            flowCard("じかん切れ… このカードは ながれた", true);
+            return null;
+          }
+          if (obj === G.card.answer){
+            var bonus = 0, payers = [];
+            G.lockedOut.forEach(function(lid){
+              var p = G.players.find(function(x){ return x.id === lid; });
+              if (p && p.score > 0){ p.score -= 1; bonus += 1; payers.push(p.name); }
+            });
+            var reaction = G.dealtAt ? now - G.dealtAt : null;
+            var beaten = (reaction != null && pl.bestMs != null && reaction < pl.bestMs) ? 1 : 0;
+            var streak = (G.streakPlayerId === pid) ? G.streakCount + 1 : 1;
+            pl.score += 1 + bonus; pl.grabs += 1; pl.hits += 1;
+            pl.maxStreak = Math.max(pl.maxStreak, streak);
+            pl.rt += (reaction || 0);
+            pl.bestMs = reaction != null ? (pl.bestMs == null ? reaction : Math.min(pl.bestMs, reaction)) : pl.bestMs;
+            G.phase = "reveal"; G.roundWinnerId = pid; G.reactionMs = reaction; G.roundBestBeaten = !!beaten;
+            G.revealUntil = now + randomRevealMs();
+            G.streakPlayerId = pid; G.streakCount = streak;
+            G.message = bonus > 0 ? (payers.join("・") + " から " + bonus + "枚 うけとった！") : null;
+            G.rounds.push({ n: G.cardNumber, winnerId: pid, winnerName: pl.name, ms: reaction });
+            return null;
+          }
+          /* はずれ：このカードはもう取れない（取った人へ1枚わたすのは正解時） */
+          pl.grabs += 1;
+          G.lockedOut.push(pid);
+          G.wrongPicks[pid] = obj;
+          if (G.players.length > 0 && G.players.every(function(p){ return G.lockedOut.indexOf(p.id) >= 0; })){
+            flowCard("ぜんいん はずれ… このカードは ながれた", false);
+          }
+          return null;
+        }
+        return "不明な操作です";
+      }
+
+      function sendAction(kind, payload){
+        var act = { kind: kind, playerId: me.id, name: me.name, ts: Date.now() };
+        for (var k in payload) act[k] = payload[k];
+        if (amDriver() || (kind === "enter" && (!G || G.players.length === 0))){
+          var err = applyAction(act);
+          if (err) showNotice(err);
+          else if (G) publishState();
+          afterLocalChange();
+          return;
+        }
+        act.to = driverId();
+        if (!act.to){
+          if (kind === "enter"){
+            var err2 = applyAction(act);
+            if (err2) showNotice(err2);
+            else if (G) publishState();
+            afterLocalChange();
+            return;
+          }
+          showNotice("部屋の応答がありません。少し待ってからもう一度試してね");
+          return;
+        }
+        pub(BASE + "/act", act, false);
+      }
+      function sendBotAction(bot, kind, payload){
+        var act = { kind: kind, playerId: bot.id, name: bot.name, ts: Date.now() };
+        for (var k in payload) act[k] = payload[k];
+        if (amDriver()){
+          var err = applyAction(act);
+          if (!err && G) publishState();
+          afterLocalChange();
+          return;
+        }
+        act.to = driverId();
+        if (act.to) pub(BASE + "/act", act, false);
+      }
+
+      /* ================= 効果音・バイブ ================= */
+      var audioCtx = null;
+      function beep(freq, dur, type, delay, vol){
+        if (!soundOn) return;
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          if (!audioCtx) audioCtx = new AC();
+          if (audioCtx.state === "suspended") audioCtx.resume();
+          var t0 = audioCtx.currentTime + (delay || 0);
+          var osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+          osc.type = type; osc.frequency.setValueAtTime(freq, t0);
+          gain.gain.setValueAtTime(vol || 0.12, t0);
+          gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+          osc.connect(gain); gain.connect(audioCtx.destination);
+          osc.start(t0); osc.stop(t0 + dur);
+        } catch (e) {}
+      }
+      function buzz(p){ if (!vibOn) return; try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) {} }
+      function playPop(){ beep(520, 0.07, "triangle", 0, 0.09); }
+      function playGood(){ beep(659, 0.12, "sine", 0, 0.12); beep(880, 0.2, "sine", 0.09, 0.12); }
+      function playBad(){ beep(150, 0.22, "square", 0, 0.07); }
+      function playFlow(){ beep(330, 0.12, "triangle", 0, 0.07); beep(262, 0.18, "triangle", 0.12, 0.07); }
+
+      /* ================= 通知 ================= */
+      var hostNotice = "", goneNotice = "";
+      var hostNoticeTimer = null, goneNoticeTimer = null;
+      function showNotice(msg){ notice = msg; renderNotices(); }
+      function flashHost(msg){
+        hostNotice = msg; renderNotices();
+        clearTimeout(hostNoticeTimer);
+        hostNoticeTimer = setTimeout(function(){ hostNotice = ""; renderNotices(); }, 5000);
+      }
+      function flashGone(msg){
+        goneNotice = msg; renderNotices();
+        clearTimeout(goneNoticeTimer);
+        goneNoticeTimer = setTimeout(function(){ goneNotice = ""; renderNotices(); }, 5000);
+      }
+
+      /* ================= 状態を受け取ったときの処理 ================= */
+      function snapshotOf(g){
+        if (!g) return null;
+        return {
+          phase: g.phase, cardNumber: g.cardNumber, hostId: g.hostId,
+          roundWinnerId: g.roundWinnerId, startedAt: g.startedAt, finishedAt: g.finishedAt,
+          lockedOut: g.lockedOut.slice(),
+          players: g.players.map(function(p){ return { id: p.id, name: p.name, score: p.score }; })
+        };
+      }
+      function acceptState(clean){
+        var prev = prevSnap;
+        var next = snapshotOf(clean);
+        var iWasIn = prev ? prev.players.some(function(p){ return p.id === me.id; }) : false;
+        var iAmIn = next.players.some(function(p){ return p.id === me.id; });
+
+        /* 自分の通算記録（この端末だけ） */
+        if (clean.phase === "finished" && clean.startedAt != null && clean.finishedAt != null){
+          var key = clean.startedAt + ":" + clean.finishedAt;
+          var mp = clean.players.find(function(p){ return p.id === me.id; });
+          if (mp && records.lastKey !== key){
+            var top = Math.max.apply(null, clean.players.map(function(p){ return p.score; }).concat([0]));
+            var newBest = mp.bestMs;
+            var beatCareer = newBest != null && (records.bestMs == null || newBest < records.bestMs);
+            records.games += 1;
+            if (top > 0 && mp.score === top) records.wins += 1;
+            if (newBest != null) records.bestMs = records.bestMs == null ? newBest : Math.min(records.bestMs, newBest);
+            records.lastKey = key;
+            careerBestKey = beatCareer ? key : "";
+            try { localStorage.setItem("obake2-records", JSON.stringify(records)); } catch (e) {}
+          }
+        }
+
+        if (prev){
+          /* ホスト交代 */
+          if (prev.hostId && next.hostId && prev.hostId !== next.hostId && next.players.length > 0){
+            var hn = next.players.find(function(p){ return p.id === next.hostId; });
+            if (hn) flashHost("ホストが " + dispName(hn.name) + " さんにかわったよ");
+          }
+          /* 退出の通知（自分が抜けた場合は出さない） */
+          prev.players.forEach(function(pp){
+            if (pp.id === me.id) return;
+            if (!next.players.some(function(p){ return p.id === pp.id; })){
+              flashGone(dispName(pp.name) + " さんが部屋を出たよ");
+            }
+          });
+          if ((prev.phase === "card" || prev.phase === "reveal") && next.phase === "lobby" && next.players.length > 0){
+            flashGone("ホストがゲームをやめたよ");
+          }
+          /* 効果音 */
+          if (next.phase === "card" && (prev.phase !== "card" || prev.cardNumber !== next.cardNumber)){
+            if (prev.phase === "lobby") playPop();
+            else if (prev.phase === "reveal" || prev.phase === "card") playPop();
+          }
+          if (next.phase === "reveal" && prev.phase === "card"){
+            if (next.roundWinnerId === me.id){ playGood(); buzz(40); }
+            else if (!next.roundWinnerId) playFlow();
+          }
+          /* 自分のはずれが確定した瞬間 */
+          var wasLocked = prev.lockedOut.indexOf(me.id) >= 0;
+          var isLocked = next.lockedOut.indexOf(me.id) >= 0;
+          if (!wasLocked && isLocked && (next.phase === "card" || next.phase === "reveal")){
+            var wp = clean.wrongPicks[me.id];
+            if (wp){ myWrong = { card: next.cardNumber, obj: wp }; }
+            playBad(); buzz(80);
+            var row = $("pieces-row");
+            if (row){ row.classList.remove("shake"); void row.offsetWidth; row.classList.add("shake"); }
+          }
+          /* 抜けさせられた／席を失った場合の後始末（自分から抜けた場合は joined が先に false になる） */
+          if (joined && iWasIn && !iAmIn){
+            exitToEntry(next.players.length > 0 ? "部屋から出されました" : "");
+          }
+        }
+        if (next.phase === "lobby" || next.phase === "finished"){ myWrong = null; pendingPick = null; }
+        if (pendingPick && (next.phase !== "card" || pendingPick.card !== next.cardNumber)) pendingPick = null;
+        if (pendingPick && next.lockedOut.indexOf(me.id) >= 0) pendingPick = null;
+
+        G = clean;
+        prevSnap = next;
+        if (joined){
+          var mp2 = mePlayer();
+          if (mp2) me.name = mp2.name;
+          else if (me.name){
+            /* 同時入室などで自分の席が状態に無いときは、少し待って入り直す */
+            clearTimeout(rejoinTimer);
+            rejoinTimer = setTimeout(function(){
+              if (joined && G && !mePlayer() && me.name){
+                sendAction("enter", { name: me.name, joinTs: joinTs });
+                publishPresence();
+              }
+            }, 900);
+          }
+        }
+        afterLocalChange();
+      }
+      var rejoinTimer = null;
+      function afterLocalChange(){
+        render();
+        scheduleCpu();
+        maybeResetAbandoned();
+      }
+      function exitToEntry(msg){
+        joined = false;
+        bots.forEach(function(b){ clearPresence(b.id); });
+        bots = [];
+        clearPresence(me.id);
+        me.name = "";
+        if (msg) showNotice(msg);
+      }
+
+      /* ================= 自動リセット（だれも接続していない状態が続いたら） ================= */
+      var lastResetTry = 0;
+      function maybeResetAbandoned(){
+        if (!G || G.players.length === 0) return;
+        var humans = G.players.filter(function(p){ return !p.bot; });
+        if (humans.length === 0) return;
+        var newest = 0;
+        humans.forEach(function(p){ newest = Math.max(newest, seenOf(p.id)); });
+        if (newest === 0) return;
+        if (Date.now() - newest <= RESET_IDLE_MS) return;
+        if (Date.now() - lastResetTry < 10000) return;
+        lastResetTry = Date.now();
+        var wasJoined = joined;
+        publishDeleted();
+        G = null; prevSnap = null;
+        if (wasJoined) exitToEntry("部屋がリセットされたよ");
+        render();
+      }
+
+      /* ================= ドライバの定期処理 ================= */
+      var sweepAt = 0;
+      function driverTick(){
+        if (!G) return;
+        if (!amDriver()) return;
+        advance();
+        if (!G) return;
+        var now = Date.now();
+        /* lastSeen を presence から写す */
+        var changed = false;
+        G.players.forEach(function(p){
+          var pr = presence[p.id];
+          if (pr && (!G.lastSeen[p.id] || pr.ts > G.lastSeen[p.id])){ G.lastSeen[p.id] = pr.ts; changed = true; }
+        });
+        if (now - sweepAt >= 2000){
+          sweepAt = now;
+          var inGame = (G.phase === "card" || G.phase === "reveal");
+          /* ホストが消えていたら いちばん長くいる接続中の人へ */
+          var hostP = G.players.find(function(p){ return p.id === G.hostId; });
+          if (hostP && !presenceAlive(hostP.id)){
+            var next = G.players.find(function(p){ return !p.bot && presenceAlive(p.id); });
+            if (next && next.id !== G.hostId){ G.hostId = next.id; changed = true; }
+          }
+          /* 切断したCPU（出した端末が消えた）は席を外す。入った直後は猶予 */
+          var before = G.players.length;
+          G.players = G.players.filter(function(p){ return !(p.bot && now - (p.joinTs || 0) > 60000 && now - seenOf(p.id) > 60000 && !presenceAlive(p.id)); });
+          if (G.players.length !== before){ afterPlayerRemoved(); changed = true; }
+          if (!inGame){
+            /* ロビー・結果画面では、長く見えていない人を席から外す。入った直後は猶予 */
+            var before2 = G.players.length;
+            G.players = G.players.filter(function(p){ return p.bot || presenceAlive(p.id) || now - (p.joinTs || 0) < 30000 || now - seenOf(p.id) <= STALE_MS; });
+            if (G.players.length !== before2){ afterPlayerRemoved(); changed = true; }
+            if (G.players.length === 0){
+              var fresh = freshState(null);
+              for (var k in fresh) G[k] = fresh[k];
+              changed = true;
+            }
+          }
+        }
+        if (changed) publishState();
+      }
+
+      /* ================= CPU ================= */
+      function cpuActive(){
+        if (!G) return false;
+        var b = myBot();
+        return !!b && G.players.length === 2;
+      }
+      function scheduleCpu(){
+        if (!cpuActive() || !G || G.phase !== "card" || !G.card) return;
+        var b = myBot();
+        if (!b) return;
+        if (G.lockedOut.indexOf(b.id) >= 0) return;
+        var key = G.startedAt + ":" + G.cardNumber;
+        if (cpuCardKey === key) return;
+        cpuCardKey = key;
+        var lv = CPU_LEVELS[cpuLevel] || CPU_LEVELS.normal;
+        var delay = lv.min + Math.random() * lv.spread;
+        clearTimeout(cpuTimer);
+        cpuTimer = setTimeout(function(){
+          if (!cpuActive() || !G || G.phase !== "card" || !G.card) return;
+          var bot = myBot();
+          if (!bot || G.lockedOut.indexOf(bot.id) >= 0) return;
+          if ((G.startedAt + ":" + G.cardNumber) !== key) return;
+          var wrong = Math.random() < lv.wrong;
+          var pick = G.card.answer;
+          if (wrong){
+            var others = OBJS.filter(function(o){ return o !== G.card.answer; });
+            pick = others[Math.floor(Math.random() * others.length)];
+          }
+          sendBotAction(bot, "grab", { objectId: pick });
+        }, delay);
+      }
+      function startCpu(){
+        if (myBot()) return;
+        var names = ["CPU", "CPU2", "CPU3"];
+        var used = G ? G.players.map(function(p){ return squashName(p.name); }) : [];
+        var nm = names.find(function(n){ return used.indexOf(squashName(n)) < 0; }) || "CPU";
+        var bot = { id: "cpu-" + me.id + "-" + rid(), name: nm, joinTs: Date.now() };
+        bots.push(bot);
+        var act = { kind: "enter", playerId: bot.id, name: bot.name, bot: true, owner: me.id, joinTs: bot.joinTs, ts: Date.now() };
+        if (amDriver() || !G){
+          var err = applyAction(act);
+          if (err){ bots = bots.filter(function(x){ return x.id !== bot.id; }); showNotice("CPUを呼べませんでした"); return; }
+          if (G) publishState();
+        } else {
+          act.to = driverId();
+          if (!act.to){ bots = bots.filter(function(x){ return x.id !== bot.id; }); showNotice("CPUを呼べませんでした"); return; }
+          pub(BASE + "/act", act, false);
+        }
+        publishPresence();
+        afterLocalChange();
+      }
+      function stopCpu(){
+        var b = myBot();
+        bots = [];
+        if (b){
+          clearPresence(b.id);
+          /* CPUの退出はドライバへ直接送る */
+          var act = { kind: "leave", playerId: b.id, name: b.name, ts: Date.now() };
+          if (amDriver()){ applyAction(act); if (G) publishState(); }
+          else { act.to = driverId(); if (act.to) pub(BASE + "/act", act, false); }
+        }
+        afterLocalChange();
+      }
+
+      /* ================= 音・バイブ・退出 ================= */
+      function setArm(key, setter){
+        setter(true);
+        clearTimeout(armTimers[key]);
+        armTimers[key] = setTimeout(function(){ setter(false); render(); }, 2500);
+        render();
+      }
+      function doLeave(){
+        if (cpuActive() || myBot()) stopCpu();
+        sendAction("leave", {});
+        joined = false;
+        bots.forEach(function(b){ clearPresence(b.id); });
+        bots = [];
+        clearPresence(me.id);
+        me.name = "";
+        render();
+      }
+
+      /* ================= 描画 ================= */
+      function fmtSec(ms){ return (ms / 1000).toFixed(2) + "秒"; }
+      function recordsLine(){
+        if (records.games <= 0) return "";
+        var s = "この端末の通算：" + records.games + "戦 " + records.wins + "勝（勝率 " + Math.round(records.wins / records.games * 100) + "%）";
+        if (records.bestMs != null) s += "・最速 " + fmtSec(records.bestMs);
+        return s;
+      }
+      function renderNotices(){
+        var html = "";
+        if (hostNotice) html += '<p class="notice-line" role="status">' + esc(hostNotice) + "</p>";
+        if (goneNotice) html += '<p class="notice-line" role="status">' + esc(goneNotice) + "</p>";
+        if (notice) html += '<p class="notice-line err" role="alert">' + esc(notice) + "</p>";
+        $("notices").innerHTML = html;
+      }
+      function renderChips(){
+        var wrap = $("chips");
+        var html = '<span class="chip netpill"><span class="dot ' + (connected ? "on" : "wait") + '" id="net-dot"></span><span id="net-txt">' + (connected ? "みんなとつながってるよ" : "接続中…") + "</span></span>";
+        var inGame = G && (G.phase === "card" || G.phase === "reveal");
+        if (!G || G.players.length === 0){
+          html += '<span style="font-size:.875rem;color:var(--dim)">まだだれもいないよ</span>';
+        } else {
+          var topScore = Math.max.apply(null, G.players.map(function(p){ return p.score; }).concat([0]));
+          G.players.forEach(function(p){
+            var locked = inGame && G.lockedOut.indexOf(p.id) >= 0;
+            var isWinner = G.phase === "reveal" && G.roundWinnerId === p.id;
+            var cls = "chip" + (p.id === me.id ? " me" : "") + (isWinner ? " winner" : "") + (locked ? " locked" : "");
+            html += '<span class="' + cls + '">' + esc(dispName(p.name));
+            if (p.id === G.hostId) html += '<span class="host-tag">ホスト</span>';
+            if (G.streakPlayerId === p.id && G.streakCount >= 2) html += '<span class="streak">' + G.streakCount + "連勝中</span>";
+            var hot = G.phase === "card" && topScore > 0 && p.score === topScore;
+            var prevScore = prevSnap ? (function(){ var q = prevSnap.players.find(function(x){ return x.id === p.id; }); return q ? q.score : p.score; })() : p.score;
+            html += '<span class="score' + (hot ? " hot" : "") + (prevScore !== p.score ? " pop" : "") + '">' + p.score + "枚</span>";
+            if (locked) html += '<span style="font-size:.75rem">はずれ</span>';
+            if (isHost() && p.id !== me.id){
+              var armed = kickArm === p.id;
+              html += '<button type="button" class="kick' + (armed ? " armed" : "") + '" data-kick="' + esc(p.id) + '" aria-label="' + esc(dispName(p.name)) + 'を追い出す">' + (armed ? "追い出す？" : "✕") + "</button>";
+            }
+            html += "</span>";
+          });
+        }
+        if (inGame){
+          var el = "";
+          if (G.startedAt != null){
+            var sec = Math.max(0, Math.round((nowMs - G.startedAt) / 1000));
+            el = sec >= 60 ? (Math.floor(sec / 60) + "分" + (sec % 60) + "秒") : (sec + "秒");
+          }
+          html += '<span class="meta">カード ' + G.cardNumber + " / " + G.totalCards + '<span style="margin-left:.5rem">のこり ' + Math.max(0, G.totalCards - G.cardNumber) + "枚</span>" + (el ? '<span style="margin-left:.5rem">経過 ' + el + "</span>" : "") + "</span>";
+        }
+        html += '<button type="button" class="hbtn" id="btn-sound" aria-pressed="' + soundOn + '">音 ' + (soundOn ? "ON" : "OFF") + "</button>";
+        html += '<button type="button" class="hbtn" id="btn-vib" aria-pressed="' + vibOn + '">バイブ ' + (vibOn ? "ON" : "OFF") + "</button>";
+        if (joined && G && G.phase !== "lobby"){
+          html += '<button type="button" class="hbtn leave' + (leaveArm ? " armed" : "") + '" id="btn-leave">' + (leaveArm ? "ほんとにぬける？" : "部屋をぬける") + "</button>";
+        }
+        wrap.innerHTML = html;
+        var bs = $("btn-sound"); if (bs) bs.addEventListener("click", function(){
+          soundOn = !soundOn;
+          try { localStorage.setItem("obake2-sound", soundOn ? "on" : "off"); } catch (e) {}
+          renderChips();
+        });
+        var bv = $("btn-vib"); if (bv) bv.addEventListener("click", function(){
+          vibOn = !vibOn;
+          try { localStorage.setItem("obake2-vib", vibOn ? "on" : "off"); } catch (e) {}
+          renderChips();
+        });
+        var bl = $("btn-leave"); if (bl) bl.addEventListener("click", function(){
+          var inG = G && (G.phase === "card" || G.phase === "reveal");
+          if (!inG || leaveArm){ leaveArm = false; doLeave(); }
+          else setArm("leave", function(v){ leaveArm = v; });
+        });
+        wrap.querySelectorAll("[data-kick]").forEach(function(btn){
+          btn.addEventListener("click", function(){
+            var tid = btn.getAttribute("data-kick");
+            if (kickArm === tid){ kickArm = null; sendAction("kick", { targetId: tid }); render(); }
+            else setArm("kick", function(v){ kickArm = v ? tid : null; });
+          });
+        });
+        var prog = $("progress");
+        if (inGame){
+          prog.classList.remove("hidden");
+          $("progress-fill").style.width = Math.min(100, G.cardNumber / G.totalCards * 100) + "%";
+        } else prog.classList.add("hidden");
+      }
+      function deckRowHtml(sel){
+        var h = '<div class="deck-row"><span class="lbl">カードの枚数</span>';
+        ALLOWED_TOTALS.forEach(function(n){
+          h += '<button type="button" class="pill-btn deck-btn' + (sel === n ? " sel" : "") + '" data-deck="' + n + '" aria-pressed="' + (sel === n) + '">' + n + "枚</button>";
+        });
+        return h + "</div>";
+      }
+      function cpuLevelHtml(){
+        var h = '<div class="deck-row"><span class="lbl">CPUのつよさ</span>';
+        Object.keys(CPU_LEVELS).forEach(function(k){
+          h += '<button type="button" class="pill-btn cpu-lv' + (cpuLevel === k ? " sel" : "") + '" data-lv="' + k + '" aria-pressed="' + (cpuLevel === k) + '">' + CPU_LEVELS[k].label + "</button>";
+        });
+        return h + "</div>";
+      }
+      function wireDeckCpu(container){
+        container.querySelectorAll(".deck-btn").forEach(function(b){
+          b.addEventListener("click", function(){
+            var n = parseInt(b.getAttribute("data-deck"), 10);
+            localDeck = n;
+            sendAction("setDeck", { totalCards: n });
+            render();
+          });
+        });
+        container.querySelectorAll(".cpu-lv").forEach(function(b){
+          b.addEventListener("click", function(){
+            cpuLevel = b.getAttribute("data-lv");
+            try { localStorage.setItem("obake2-cpu-level", cpuLevel); } catch (e) {}
+            cpuCardKey = "";
+            render();
+          });
+        });
+      }
+      var localDeck = 40;
+      var renameOpen = false, renameErr = "";
+
+      function renderLobby(){
+        var art = "";
+        OBJS.forEach(function(id, i){
+          art += '<div class="one" style="transform:translateY(' + (i % 2 === 0 ? 0 : 10) + "px) rotate(" + (i % 2 === 0 ? -3 : 3) + 'deg)"><img src="' + artSrc(id, id) + '" alt="" /><p>' + pieceOf(id).colorName + "の" + pieceOf(id).name + "</p></div>";
+        });
+        $("lobby-art").innerHTML = art;
+        $("lobby-count").textContent = (G && G.players.length > 0) ? ("いま " + G.players.length + "人 さんか中（最大8人）") : "";
+        $("lobby-records").textContent = recordsLine();
+        var ctl = $("lobby-controls");
+        var mp = mePlayer();
+        if (!joined || !mp){ ctl.innerHTML = ""; return; }
+        var h = "";
+        if (isHost()){
+          var sel = G.nextDeckSize || localDeck;
+          localDeck = sel;
+          h += deckRowHtml(sel);
+          h += '<button type="button" class="big-btn" id="btn-start">ゲームスタート（' + sel + '枚）</button>';
+          if (G.players.length < 2) h += '<p class="note-c">1人でもそのままスタートできるよ（れんしゅうになる）。下のボタンでCPUとも対戦できる</p>';
+        } else {
+          var hostP = G.players.find(function(p){ return p.id === G.hostId; });
+          h += '<div class="wait-box">' + (hostP ? ("ホストの " + esc(dispName(hostP.name)) + " さんがスタートするのを待ってるよ…") : "ホストがスタートするのを待ってるよ…") +
+               '<span class="sub">カードは ' + G.nextDeckSize + '枚 で始まるよ</span></div>';
+        }
+        if (myBot()){
+          h += '<button type="button" class="mid-btn" id="btn-cpu-off">CPUを帰す</button>' + cpuLevelHtml();
+        } else if (G.players.length === 1){
+          h += '<button type="button" class="mid-btn" id="btn-cpu-on">CPUと対戦する（1人でも遊べる）</button>' + cpuLevelHtml();
+        }
+        if (renameOpen){
+          h += '<form class="rename" id="rename-form"><label for="in-rename">新しいなまえ</label><div class="row">' +
+               '<input id="in-rename" type="text" maxlength="20" placeholder="例：てれみ" autocomplete="off" value="' + esc(renameDraft) + '" />' +
+               '<button type="submit" class="go">かえる</button><button type="button" class="cancel" id="btn-rename-cancel">やめる</button></div>' +
+               (renameErr ? '<p class="form-err" role="alert">' + esc(renameErr) + "</p>" : "") + "</form>";
+        } else {
+          h += '<button type="button" class="link-btn" id="btn-rename-open">なまえをかえる</button>';
+        }
+        h += '<button type="button" class="link-btn" id="btn-leave-lobby">部屋をぬける</button>';
+        ctl.innerHTML = h;
+        wireDeckCpu(ctl);
+        var st = $("btn-start");
+        if (st) st.addEventListener("click", function(){ notice = ""; sendAction("start", { totalCards: localDeck }); });
+        var con = $("btn-cpu-on"); if (con) con.addEventListener("click", startCpu);
+        var coff = $("btn-cpu-off"); if (coff) coff.addEventListener("click", stopCpu);
+        var ro = $("btn-rename-open"); if (ro) ro.addEventListener("click", function(){ renameOpen = true; renameDraft = me.name; renameErr = ""; render(); var inp = $("in-rename"); if (inp) inp.focus(); });
+        var rc = $("btn-rename-cancel"); if (rc) rc.addEventListener("click", function(){ renameOpen = false; renameErr = ""; render(); });
+        var rf = $("rename-form");
+        if (rf){
+          var rin = $("in-rename");
+          rin.addEventListener("input", function(){ renameDraft = rin.value; });
+          rin.addEventListener("compositionstart", function(){ composing = true; });
+          rin.addEventListener("compositionend", function(){ composing = false; });
+          rf.addEventListener("submit", function(e){
+            e.preventDefault();
+            if (composing) return;
+            var n = rin.value.trim();
+            if (!n){ renameErr = "なまえを入れてね"; render(); return; }
+            if (n === me.name){ renameErr = "いまと同じ名前だよ"; render(); return; }
+            renameErr = ""; renameOpen = false;
+            sendAction("rename", { name: n });
+          });
+        }
+        var ll = $("btn-leave-lobby"); if (ll) ll.addEventListener("click", doLeave);
+      }
+      var renameDraft = "", composing = false;
+
+      function canGrab(){
+        if (!G || G.phase !== "card" || !joined) return false;
+        var mp = mePlayer();
+        if (!mp) return false;
+        return G.lockedOut.indexOf(me.id) < 0;
+      }
+      function doGrab(obj){
+        if (!canGrab()) return;
+        pendingPick = { card: G.cardNumber, obj: obj };
+        renderPieces();
+        sendAction("grab", { objectId: obj });
+      }
+      function renderPieces(){
+        var row = $("pieces-row");
+        if (!G || !G.card){ row.innerHTML = ""; return; }
+        var wrongObjs = {};
+        Object.keys(G.wrongPicks).forEach(function(k){ wrongObjs[G.wrongPicks[k]] = true; });
+        var cg = canGrab();
+        var h = "";
+        OBJS.forEach(function(id, i){
+          var p = pieceOf(id);
+          var isAns = G.phase === "reveal" && G.card.answer === id;
+          var isWrong = !!wrongObjs[id] || (myWrong && myWrong.card === G.cardNumber && myWrong.obj === id);
+          var isPicked = pendingPick && pendingPick.card === G.cardNumber && pendingPick.obj === id;
+          h += '<button type="button" class="piece' + (isAns ? " answer" : "") + (isPicked ? " picked" : "") + '" data-piece="' + id + '"' + (cg ? "" : " disabled") + ' aria-label="' + p.name + 'を取る">' +
+               (isWrong ? '<span class="x">✕</span>' : "") +
+               '<img src="' + artSrc(id, id) + '" alt="' + p.colorName + "の" + p.name + '" draggable="false" />' +
+               '<span class="pname">' + p.name + '</span><span class="key">キー ' + (i + 1) + "</span></button>";
+        });
+        row.innerHTML = h;
+        row.querySelectorAll("[data-piece]").forEach(function(b){
+          b.addEventListener("click", function(){ doGrab(b.getAttribute("data-piece")); });
+        });
+        var slot = $("end-game-slot");
+        if (isHost()){
+          slot.innerHTML = '<button type="button" class="end-game-btn' + (lobbyArm ? " armed" : "") + '" id="btn-end-game">' + (lobbyArm ? "ほんとにやめる？" : "ゲームをやめてロビーにもどる") + "</button>";
+          $("btn-end-game").addEventListener("click", function(){
+            if (lobbyArm){ lobbyArm = false; sendAction("toLobby", {}); render(); }
+            else setArm("lobby", function(v){ lobbyArm = v; });
+          });
+        } else slot.innerHTML = "";
+      }
+      function renderCard(){
+        if (!G || !G.card) return;
+        var c = G.card;
+        var box = $("card-box");
+        if (box.getAttribute("data-n") !== String(G.cardNumber)){
+          box.setAttribute("data-n", String(G.cardNumber));
+          box.classList.remove("pop"); void box.offsetWidth; box.classList.add("pop");
+        }
+        var ia = $("card-img-a"), ib = $("card-img-b");
+        ia.src = artSrc(c.aObj, c.aColor); ia.alt = pieceOf(c.aColor).colorName + "の" + pieceOf(c.aObj).name;
+        ib.src = artSrc(c.bObj, c.bColor); ib.alt = pieceOf(c.bColor).colorName + "の" + pieceOf(c.bObj).name;
+        $("cell-a").className = "cell" + (G.phase === "reveal" && c.aObj === c.aColor ? " ring" : "");
+        $("cell-b").className = "cell" + (G.phase === "reveal" && c.bObj === c.bColor ? " ring" : "");
+        $("card-cap").textContent = pieceOf(c.aColor).colorName + "の" + pieceOf(c.aObj).name + "　と　" + pieceOf(c.bColor).colorName + "の" + pieceOf(c.bObj).name;
+        $("last-card").classList.toggle("hidden", !(G.phase === "card" && G.cardNumber === G.totalCards));
+        updateTimebar();
+      }
+      function cardStart(){
+        if (!G) return nowMs;
+        if (G.dealtAt) return G.dealtAt;
+        if (cardSeenAt[G.cardNumber]) return cardSeenAt[G.cardNumber];
+        return nowMs;
+      }
+      function updateTimebar(){
+        var wrap = $("timebar-wrap");
+        if (!G || G.phase !== "card"){ wrap.classList.add("hidden"); return; }
+        wrap.classList.remove("hidden");
+        var elapsed = Math.max(0, Math.min(CARD_TIMEOUT_MS, nowMs - cardStart()));
+        var left = Math.max(0, Math.ceil((CARD_TIMEOUT_MS - elapsed) / 1000));
+        var fill = $("time-fill");
+        fill.style.width = Math.max(0, (1 - elapsed / CARD_TIMEOUT_MS) * 100) + "%";
+        fill.className = "timebar-fill" + (left <= 10 ? " low" : "");
+        var tt = $("time-txt");
+        if (left <= 10){ tt.classList.remove("hidden"); tt.textContent = "あと" + left + "秒で このカードは ながれる"; }
+        else tt.classList.add("hidden");
+      }
+      function renderStatus(){
+        var el = $("status-line");
+        if (!G || !G.card){ el.innerHTML = ""; return; }
+        var mp = mePlayer();
+        var h = "";
+        if (G.phase === "card"){
+          if (mp && G.lockedOut.indexOf(me.id) >= 0){
+            var still = G.players.filter(function(p){ return G.lockedOut.indexOf(p.id) < 0; }).map(function(p){ return dispName(p.name); });
+            h = '<p style="color:var(--danger)">はずれ！ このカードはもう取れない<span class="sub">取った人に 自分のカードを1枚わたすよ</span>' +
+                (still.length ? '<span class="sub">まだ取れる人：' + esc(still.join("・")) + "</span>" : "") + "</p>";
+          } else if (mp){
+            var onlyMe = G.players.length >= 2 && G.players.every(function(p){ return p.id === me.id || G.lockedOut.indexOf(p.id) >= 0; });
+            if (onlyMe){
+              h = '<p>あとは あなただけ！<span class="sub">みんな はずれたから このカードは取り放題</span></p>';
+            } else {
+              var top = Math.max.apply(null, G.players.map(function(p){ return p.score; }).concat([0]));
+              var rank = G.players.filter(function(p){ return p.score > mp.score; }).length + 1;
+              var gap = top - mp.score;
+              var sub = "";
+              if (G.players.length >= 2 && top > 0) sub = '<span class="sub">' + (gap === 0 ? ("いま" + rank + "位！ このまま逃げ切ろう") : ("いま" + rank + "位・1位まで あと" + gap + "枚")) + "</span>";
+              h = "<p>ただしいコマをタップ！" + sub + "</p>";
+            }
+          } else {
+            h = '<p style="color:var(--dim)">見学中… さんかすると取れるよ</p>';
+          }
+        } else if (G.phase === "reveal"){
+          var winner = G.players.find(function(p){ return p.id === G.roundWinnerId; });
+          var ans = '<span class="ans"><img src="' + artSrc(G.card.answer, G.card.answer) + '" alt="" />こたえは ' + pieceOf(G.card.answer).colorName + "の" + pieceOf(G.card.answer).name + ' でした</span><span class="reason">' + esc(answerReason(G.card)) + "</span>";
+          var wrongLines = "";
+          Object.keys(G.wrongPicks).forEach(function(pid){
+            var p = G.players.find(function(x){ return x.id === pid; });
+            if (p) wrongLines += '<span class="wrong-line">' + esc(dispName(p.name)) + " は " + pieceOf(G.wrongPicks[pid]).name + " を取って はずれ</span>";
+          });
+          if (winner){
+            var streak = (G.streakPlayerId === winner.id && G.streakCount >= 2) ? '<span style="margin-left:.5rem;font-size:1rem;color:var(--danger)">' + G.streakCount + "連勝中</span>" : "";
+            var sec = G.reactionMs != null ? '<span class="sec">' + fmtSec(G.reactionMs) + "</span>" : "";
+            var best = G.roundBestBeaten ? '<span class="best-badge">自己ベスト更新！</span>' : "";
+            var msg = G.message ? '<span class="wrong-line">' + esc(G.message) + "</span>" : "";
+            var myBest = (winner.id === me.id && mp && mp.bestMs != null) ? '<span class="reason">自分の最速 ' + fmtSec(mp.bestMs) + "</span>" : "";
+            h = '<p class="big">' + esc(dispName(winner.name)) + " が取った！" + streak + sec + best + ans + wrongLines + msg + myBest + "</p>";
+          } else {
+            var head = G.roundWinnerId ? "取った人は 部屋を出ちゃった…" : (G.message || "だれも取れなかった…");
+            h = '<p class="big">' + esc(head) + ans + wrongLines + "</p>";
+          }
+        }
+        el.innerHTML = h;
+      }
+      function renderFinished(){
+        var mp = mePlayer();
+        var myBox = $("fin-myresult");
+        if (mp){
+          var rank = G.players.filter(function(q){ return q.score > mp.score; }).length + 1;
+          var top = Math.max.apply(null, G.players.map(function(p){ return p.score; }).concat([0]));
+          var iWon = top > 0 && mp.score === top;
+          var h = '<div class="my-result' + (iWon ? " won" : "") + '">あなたは ' + rank + "位・" + mp.score + "枚" + (iWon ? "　優勝！" : "");
+          if (!iWon && top > mp.score) h += '<span class="small" style="margin-left:.5rem">1位まで あと' + (top - mp.score) + "枚</span>";
+          if (mp.bestMs != null) h += '<span class="small" style="margin-left:.5rem">最速 ' + fmtSec(mp.bestMs) + "</span>";
+          if (mp.grabs > 0) h += '<span class="small" style="margin-left:.5rem">正解率 ' + Math.round(mp.hits / mp.grabs * 100) + "%</span>";
+          if (careerBestKey && careerBestKey === (G.startedAt + ":" + G.finishedAt)) h += '<span class="career">通算ベスト更新！ この端末の最速記録が速くなったよ</span>';
+          myBox.innerHTML = h + "</div>";
+        } else myBox.innerHTML = "";
+        var sorted = G.players.slice().sort(function(a, b){ return b.score - a.score; });
+        var fastest = Math.min.apply(null, G.players.map(function(q){ return q.bestMs; }).filter(function(v){ return v != null; }).concat([Infinity]));
+        var sh = "";
+        sorted.forEach(function(p){
+          var r = G.players.filter(function(q){ return q.score > p.score; }).length + 1;
+          sh += '<li class="' + (r === 1 ? "first" : "") + (p.id === me.id ? " me" : "") + '"><span class="rank">' + r + '位</span><span class="nm">' + esc(dispName(p.name)) + (p.id === me.id ? '<span class="you">あなた</span>' : "") + "</span>";
+          if (p.bestMs != null) sh += '<span class="stat">' + (p.bestMs === fastest ? '<span class="fast-tag">最速タイム</span>' : "") + "最速 " + fmtSec(p.bestMs) + "</span>";
+          if (p.hits > 0) sh += '<span class="stat">平均 ' + fmtSec(Math.round(p.rt / p.hits)) + "</span>";
+          if (p.grabs > 0) sh += '<span class="stat">正解率 ' + Math.round(p.hits / p.grabs * 100) + "%</span>";
+          if (p.grabs > p.hits) sh += '<span class="stat">ミス ' + (p.grabs - p.hits) + "回</span>";
+          if (p.maxStreak >= 2) sh += '<span class="stat">最大' + p.maxStreak + "連勝</span>";
+          sh += '<span class="sc">' + p.score + "枚</span></li>";
+        });
+        $("fin-standings").innerHTML = sh;
+        var top2 = Math.max.apply(null, G.players.map(function(p){ return p.score; }).concat([0]));
+        var tops = G.players.filter(function(p){ return p.score === top2; });
+        $("fin-winner").textContent = top2 === 0 ? "だれもカードを取れなかった…" : (tops.map(function(p){ return dispName(p.name); }).join(" と ") + " の勝ち！");
+        var requesters = G.rematchVotes.map(function(id){ return G.players.find(function(p){ return p.id === id; }); }).filter(Boolean);
+        var iAsked = mp && G.rematchVotes.indexOf(me.id) >= 0;
+        var rh = "";
+        if (requesters.length) rh += '<p class="rematch-line">' + esc(requesters.map(function(p){ return dispName(p.name); }).join("・")) + " が もう一度あそびたがってるよ</p>";
+        if (mp && !isHost()) rh += '<button type="button" class="mid-btn" id="btn-rematch" style="' + (iAsked ? "background:var(--accent);color:var(--on-accent)" : "") + '">' + (iAsked ? "もう一度あそびたい！（タップで取り消し）" : "もう一度あそびたい") + "</button>";
+        $("fin-rematch").innerHTML = rh;
+        var rb = $("btn-rematch"); if (rb) rb.addEventListener("click", function(){ sendAction("rematch", {}); });
+        var rbox = $("fin-rounds-box");
+        if (G.rounds.length){
+          rbox.classList.remove("hidden");
+          $("fin-rounds").innerHTML = G.rounds.map(function(r){
+            return '<span class="' + (r.winnerId === me.id ? "me" : "") + '">' + r.n + "枚目：" + (r.winnerName != null ? (esc(dispName(r.winnerName)) + (r.ms != null ? " " + fmtSec(r.ms) : "")) : "ながれた") + "</span>";
+          }).join("");
+        } else rbox.classList.add("hidden");
+        $("fin-flowed").textContent = G.flowedCount > 0 ? ("だれも取れずに ながれたカードは " + G.flowedCount + "枚 あったよ" + (G.timeoutCount > 0 ? "（うち時間切れ " + G.timeoutCount + "枚）" : "")) : "";
+        if (G.startedAt != null && G.finishedAt != null){
+          var ts = Math.round((G.finishedAt - G.startedAt) / 1000);
+          $("fin-duration").textContent = "対戦時間 " + (Math.floor(ts / 60) > 0 ? Math.floor(ts / 60) + "分" : "") + (ts % 60) + "秒・" + G.totalCards + "枚";
+        } else $("fin-duration").textContent = "";
+        $("fin-records").textContent = recordsLine();
+        $("fin-cpu-slot").innerHTML = myBot() ? cpuLevelHtml() : "";
+        wireDeckCpu($("fin-cpu-slot"));
+        var ctl = $("fin-controls");
+        if (mp && isHost()){
+          var sel = G.nextDeckSize || localDeck; localDeck = sel;
+          ctl.innerHTML = deckRowHtml(sel) +
+            '<button type="button" class="big-btn' + (startArm ? " armed" : "") + '" id="btn-again">' + (startArm ? "ほんとに始める？（結果が消えるよ）" : ("もう一度あそぶ（" + sel + "枚）")) + "</button>" +
+            (notice ? '<p class="form-err" role="alert" style="text-align:center">' + esc(notice) + "</p>" : "") +
+            '<button type="button" class="mid-btn' + (lobbyArm2 ? " armed" : "") + '" id="btn-tolobby">' + (lobbyArm2 ? "ほんとにロビーにもどる？" : "ロビーにもどる") + "</button>";
+          wireDeckCpu(ctl);
+          $("btn-again").addEventListener("click", function(){
+            if (startArm){ startArm = false; notice = ""; sendAction("start", { totalCards: localDeck }); }
+            else setArm("start", function(v){ startArm = v; });
+          });
+          $("btn-tolobby").addEventListener("click", function(){
+            if (lobbyArm2){ lobbyArm2 = false; sendAction("toLobby", {}); render(); }
+            else setArm("lobby2", function(v){ lobbyArm2 = v; });
+          });
+        } else if (mp){
+          var hostP = G.players.find(function(p){ return p.id === G.hostId; });
+          ctl.innerHTML = '<div class="wait-box">' + (hostP ? ("ホストの " + esc(dispName(hostP.name)) + " さんが次のゲームを始めるのを待ってるよ…") : "ホストが次のゲームを始めるのを待ってるよ…") +
+            '<span class="sub">次のゲームは ' + G.nextDeckSize + '枚 で始まるよ</span></div>';
+        } else ctl.innerHTML = "";
+      }
+      function placeJoinForm(){
+        var form = $("join-form");
+        var mp = mePlayer();
+        if (!G || (joined && mp)){ form.classList.add("hidden"); return; }
+        var view = G.phase === "lobby" ? "view-lobby" : (G.phase === "finished" ? "view-finished" : "view-game");
+        var slot = $(view).querySelector(".join-slot");
+        if (!slot){ form.classList.add("hidden"); return; }
+        if (form.parentNode !== slot) slot.appendChild(form);
+        form.classList.remove("hidden");
+        var je = $("join-err"), jn = $("join-notice");
+        je.textContent = joinErr; je.classList.toggle("hidden", !joinErr);
+        jn.textContent = notice; jn.classList.toggle("hidden", !notice);
+      }
+      function render(){
+        nowMs = Date.now();
+        var loading = $("view-loading"), lobby = $("view-lobby"), game = $("view-game"), fin = $("view-finished");
+        if (!G){
+          loading.classList.remove("hidden"); lobby.classList.add("hidden"); game.classList.add("hidden"); fin.classList.add("hidden");
+        } else if (G.phase === "lobby"){
+          loading.classList.add("hidden"); lobby.classList.remove("hidden"); game.classList.add("hidden"); fin.classList.add("hidden");
+          renderLobby();
+        } else if (G.phase === "finished"){
+          loading.classList.add("hidden"); lobby.classList.add("hidden"); game.classList.add("hidden"); fin.classList.remove("hidden");
+          renderFinished();
+        } else {
+          loading.classList.add("hidden"); lobby.classList.add("hidden"); game.classList.remove("hidden"); fin.classList.add("hidden");
+          if (G.card && !cardSeenAt[G.cardNumber]) cardSeenAt[G.cardNumber] = nowMs;
+          renderPieces(); renderCard(); renderStatus();
+        }
+        renderChips();
+        renderNotices();
+        placeJoinForm();
+      }
+
+      /* ================= 操作の結線 ================= */
+      $("join-form").addEventListener("submit", function(e){
+        e.preventDefault();
+        if (composing) return;
+        var n = $("in-name").value.trim();
+        if (!n){ joinErr = "なまえを入れてね"; $("in-name").classList.add("err-field"); render(); return; }
+        joinErr = ""; notice = "";
+        $("in-name").classList.remove("err-field");
+        me.name = n; joined = true; joinTs = Date.now();
+        sendAction("enter", { name: n, joinTs: joinTs });
+        publishPresence();
+        render();
+      });
+      $("in-name").addEventListener("compositionstart", function(){ composing = true; });
+      $("in-name").addEventListener("compositionend", function(){ composing = false; });
+      try {
+        if (window.matchMedia("(pointer: fine)").matches) $("in-name").focus();
+      } catch (e) {}
+      $("btn-rules").addEventListener("click", function(){
+        var p = $("rules-panel");
+        var open = p.classList.toggle("hidden") === false;
+        $("btn-rules").textContent = open ? "ルールをとじる" : "こたえの見つけ方（ルール）";
+        $("btn-rules").setAttribute("aria-expanded", String(open));
+      });
+      document.addEventListener("keydown", function(e){
+        if (e.key === "Escape"){
+          var p = $("rules-panel");
+          if (p && !p.classList.contains("hidden")){ p.classList.add("hidden"); $("btn-rules").textContent = "こたえの見つけ方（ルール）"; }
+          return;
+        }
+        if (!G || G.phase !== "card") return;
+        var tag = (document.activeElement && document.activeElement.tagName) || "";
+        if (tag === "INPUT" || tag === "TEXTAREA") return;
+        var idx = ["1", "2", "3", "4", "5"].indexOf(e.key);
+        if (idx >= 0) doGrab(OBJS[idx]);
+      });
+      $("btn-copy").addEventListener("click", function(){
+        if (!G) return;
+        var lines = ["おばけキャッチ けっか（" + G.totalCards + "枚）"];
+        G.players.slice().sort(function(a, b){ return b.score - a.score; }).forEach(function(p){
+          var r = G.players.filter(function(q){ return q.score > p.score; }).length + 1;
+          var bits = [r + "位 " + dispName(p.name) + " " + p.score + "枚"];
+          if (p.bestMs != null) bits.push("最速 " + fmtSec(p.bestMs));
+          if (p.grabs > 0) bits.push("正解率 " + Math.round(p.hits / p.grabs * 100) + "%");
+          if (p.maxStreak >= 2) bits.push("最大" + p.maxStreak + "連勝");
+          lines.push(bits.join("・"));
+        });
+        if (G.flowedCount > 0) lines.push("ながれたカード " + G.flowedCount + "枚");
+        if (G.startedAt != null && G.finishedAt != null){
+          var ts = Math.round((G.finishedAt - G.startedAt) / 1000);
+          lines.push("対戦時間 " + (Math.floor(ts / 60) > 0 ? Math.floor(ts / 60) + "分" : "") + (ts % 60) + "秒");
+        }
+        var text = lines.join("\n");
+        var done = function(){ var b = $("btn-copy"); b.textContent = "コピーした！"; setTimeout(function(){ b.textContent = "結果をコピー"; }, 2500); };
+        var fallback = function(){
+          try {
+            var ta = document.createElement("textarea");
+            ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+            document.body.appendChild(ta); ta.select();
+            var ok = document.execCommand("copy");
+            document.body.removeChild(ta);
+            if (ok) done();
+          } catch (e) {}
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+        else fallback();
+      });
+      window.addEventListener("beforeunload", function(){
+        if (!joined) return;
+        try {
+          if (client && connected){
+            client.publish(BASE + "/player/" + me.id, "", { qos: 1, retain: true });
+            bots.forEach(function(b){ client.publish(BASE + "/player/" + b.id, "", { qos: 1, retain: true }); });
+          }
+        } catch (e) {}
+      });
+
+      /* 画面スリープ防止（ゲーム中だけ・対応ブラウザのみ） */
+      var wakeLock = null;
+      function syncWakeLock(){
+        var want = G && (G.phase === "card" || G.phase === "reveal");
+        try {
+          if (want && navigator.wakeLock && !wakeLock){
+            navigator.wakeLock.request("screen").then(function(l){
+              wakeLock = l;
+              l.addEventListener("release", function(){ wakeLock = null; });
+            }).catch(function(){});
+          } else if (!want && wakeLock){
+            wakeLock.release().catch(function(){}); wakeLock = null;
+          }
+        } catch (e) {}
+      }
+      document.addEventListener("visibilitychange", function(){
+        if (document.visibilityState === "visible"){ wakeLock = null; syncWakeLock(); }
+      });
+
+      /* ================= 定期処理と開始 ================= */
+      OBJS.forEach(function(o){ OBJS.forEach(function(c){ var img = new Image(); img.src = artSrc(o, c); }); });
+      setInterval(function(){ nowMs = Date.now(); if (G && (G.phase === "card" || G.phase === "reveal")){ updateTimebar(); } }, 250);
+      setInterval(function(){ driverTick(); }, 300);
+      setInterval(function(){ if (joined) publishPresence(); }, 5000);
+      setInterval(function(){ maybeResetAbandoned(); if (G && (G.phase === "card" || G.phase === "reveal")) renderChips(); syncWakeLock(); }, 1000);
+      /* CPUが3人目が来たら帰る（既存版と同じ） */
+      setInterval(function(){
+        if (G && myBot() && G.players.length > 2) stopCpu();
+      }, 1000);
+      connectMQTT();
+      render();
+    </script>
+  </body>
+</html>
