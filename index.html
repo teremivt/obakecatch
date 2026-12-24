@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet" />
-    <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+    <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';document.head.appendChild(s);"></script>
     <style>
       :root{
         --bg:#171233; --surface:#251d4f; --surface2:#2f2560; --text:#f5efe0; --dim:#b3a9d9;
@@ -582,12 +582,21 @@
           }
         }, 1500);
       }
+      var libWait = 0;
       function connectMQTT(){
-        if (typeof mqtt === "undefined"){ setNet("接続ライブラリを読み込めなかった", "off"); return; }
+        if (typeof mqtt === "undefined"){
+          /* ライブラリの読み込みが遅い・予備CDNに切り替わった直後は、少し待って再挑戦する */
+          libWait++;
+          if (libWait <= 20){ setNet("接続ライブラリを読み込み中…", "wait"); setTimeout(connectMQTT, 750); }
+          else setNet("接続ライブラリを読み込めなかった", "off");
+          return;
+        }
         var opts = { clientId: "obake2-" + me.id + "-" + rid(), clean: true, reconnectPeriod: 3000, connectTimeout: 8000 };
         try { client = mqtt.connect("wss://broker.emqx.io:8084/mqtt", opts); } catch (e) { fallbackMQTT(); return; }
         var fell = false;
+        var watchdog = setTimeout(function(){ if (!connected && !fell){ fell = true; fallbackMQTT(); } }, 10000);
         client.on("connect", function(){
+          clearTimeout(watchdog);
           connected = true; setNet("みんなとつながってるよ", "on");
           client.subscribe(BASE + "/state", { qos: 1 });
           client.subscribe(BASE + "/player/+", { qos: 1 });
@@ -635,8 +644,11 @@
           if (data.deleted){
             GStamp = Math.max(GStamp, stamp);
             var wasJoined = joined;
-            G = null; stateReceived = true;
+            G = null; prevSnap = null; stateReceived = false;
             if (wasJoined) exitToEntry("部屋がリセットされたよ");
+            /* 削除通知を受け取ったまま放置すると全員が読み込み中で固まるので、
+               「状態なし」と同じ扱いにして空のロビーを置き直す */
+            scheduleSeed();
             render();
             return;
           }
@@ -807,7 +819,7 @@
           return null;
         }
         if (act.kind === "setDeck"){
-          if (!pl || G.hostId !== pid) return "枚数をかえられるのはホストだけです";
+          /* 枚数の設定は、参加しているかどうか・ホストかどうかを問わずだれでもかえられる（対戦中だけ不可） */
           if (G.phase !== "lobby" && G.phase !== "finished") return "ゲーム中は枚数をかえられないよ";
           if (ALLOWED_TOTALS.indexOf(act.totalCards) < 0) return "枚数は 20・40・60 から選んでね";
           G.nextDeckSize = act.totalCards;
@@ -900,7 +912,7 @@
         }
         act.to = driverId();
         if (!act.to){
-          if (kind === "enter"){
+          if (kind === "enter" || kind === "setDeck"){
             var err2 = applyAction(act);
             if (err2) showNotice(err2);
             else if (G) publishState();
@@ -1088,8 +1100,9 @@
         lastResetTry = Date.now();
         var wasJoined = joined;
         publishDeleted();
-        G = null; prevSnap = null;
+        G = null; prevSnap = null; stateReceived = false;
         if (wasJoined) exitToEntry("部屋がリセットされたよ");
+        scheduleSeed();
         render();
       }
 
@@ -1345,7 +1358,13 @@
         $("lobby-records").textContent = recordsLine();
         var ctl = $("lobby-controls");
         var mp = mePlayer();
-        if (!joined || !mp){ ctl.innerHTML = ""; return; }
+        if (!joined || !mp){
+          /* 参加していなくても、枚数の設定だけはだれでもかえられる */
+          var sel0 = G.nextDeckSize || localDeck; localDeck = sel0;
+          ctl.innerHTML = deckRowHtml(sel0);
+          wireDeckCpu(ctl);
+          return;
+        }
         var h = "";
         if (isHost()){
           var sel = G.nextDeckSize || localDeck;
@@ -1354,6 +1373,9 @@
           h += '<button type="button" class="big-btn" id="btn-start">ゲームスタート（' + sel + '枚）</button>';
           if (G.players.length < 2) h += '<p class="note-c">1人でもそのままスタートできるよ（れんしゅうになる）。下のボタンでCPUとも対戦できる</p>';
         } else {
+          var selN = G.nextDeckSize || localDeck;
+          localDeck = selN;
+          h += deckRowHtml(selN);
           var hostP = G.players.find(function(p){ return p.id === G.hostId; });
           h += '<div class="wait-box">' + (hostP ? ("ホストの " + esc(dispName(hostP.name)) + " さんがスタートするのを待ってるよ…") : "ホストがスタートするのを待ってるよ…") +
                '<span class="sub">カードは ' + G.nextDeckSize + '枚 で始まるよ</span></div>';
@@ -1596,9 +1618,16 @@
           });
         } else if (mp){
           var hostP = G.players.find(function(p){ return p.id === G.hostId; });
-          ctl.innerHTML = '<div class="wait-box">' + (hostP ? ("ホストの " + esc(dispName(hostP.name)) + " さんが次のゲームを始めるのを待ってるよ…") : "ホストが次のゲームを始めるのを待ってるよ…") +
+          var selF = G.nextDeckSize || localDeck; localDeck = selF;
+          ctl.innerHTML = deckRowHtml(selF) + '<div class="wait-box">' + (hostP ? ("ホストの " + esc(dispName(hostP.name)) + " さんが次のゲームを始めるのを待ってるよ…") : "ホストが次のゲームを始めるのを待ってるよ…") +
             '<span class="sub">次のゲームは ' + G.nextDeckSize + '枚 で始まるよ</span></div>';
-        } else ctl.innerHTML = "";
+          wireDeckCpu(ctl);
+        } else {
+          /* 参加していなくても、枚数の設定だけはだれでもかえられる */
+          var selS = G.nextDeckSize || localDeck; localDeck = selS;
+          ctl.innerHTML = deckRowHtml(selS);
+          wireDeckCpu(ctl);
+        }
       }
       function placeJoinForm(){
         var form = $("join-form");
